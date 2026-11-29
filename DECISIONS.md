@@ -2,6 +2,30 @@
 
 Append-only, newest on top. See Constitution §4.
 
+## 2026-11-29 - Take device-link 0.2.0; republish the profile only, never spaces
+Tier: T3 in the library (peerloom-device-link DECISIONS 2026-11-29, PR #19),
+consumed here with Tim's approval 2026-11-29.
+Context: Autobase fast-forwarded a newly linked phone past older personal-base
+entries and skipped apply for them, so the phone could miss the profile and space
+records written before it joined. Device-link 0.2.0 opens personal bases with
+`fastForward: false` and adds `republishRecordsOnce` for phones linked before it.
+Choice:
+- `autobase` pinned to exactly `7.28.1`, as device-link requires.
+- Once device-link is already running with a personal base (after start, `paired`
+  or `personalBaseRotated`), PearList calls `republishRecordsOnce` with types
+  `['profile']` and a list holding only the profile as `profileRecordOf` builds
+  it. Same rule as putProfileRecord: it never starts device-link, it is gated on
+  `DEVICE_LINK_ENABLED` and it never throws.
+- PROFILE ONLY. The profile mirror keeps the newest by `updatedAt`
+  (`decideProfileMirror` drops an equal or older one), so a stale copy cannot
+  overwrite a newer name. A `space` record has no such rule: a republished one
+  would make the other phone rejoin a space the person left.
+Consequences: a phone that missed a space record before 0.2.0 is not repaired by
+the republish. Linking is still off (`DEVICE_LINK_ENABLED` false), so no shipped
+phone is in that state. test/fastForwardRepublish.test.js: a phone linked after
+170 record ops holds every space and the newest name with no fast-forward (with
+fast-forward turned back on it held 25 of 91 spaces).
+
 ## 2026-10-31 - A lost phone's offline edits may merge once, and that is accepted
 Tier: record only, moved from TODO.md in the 2026-10-31 audit because it was never
 open work. Measured in PR #133.
