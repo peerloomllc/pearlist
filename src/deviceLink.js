@@ -250,6 +250,51 @@ async function putProfileRecord (ctx, profile) {
   } catch { return false }
 }
 
+// ONE-TIME REPUBLISH OF THE PROFILE, for phones linked before device-link 0.2.0.
+//
+// Before 0.2.0 a phone that linked to a long personal base fast-forwarded past the
+// older entries and never applied them, so it could miss rows written before it
+// joined. 0.2.0 stops the fast-forward, which fixes new links but does not replay
+// what an old link skipped. republishRecordsOnce appends this device's copy once
+// per device and personal base, so the other phone gets it back.
+// peerloom-device-link DECISIONS 2026-11-29 and PearList DECISIONS 2026-11-29.
+//
+// THE PROFILE ONLY, NEVER `space`. The profile mirror keeps the newest by
+// updatedAt (decideProfileMirror treats an equal or older one as stale), so a stale
+// copy cannot overwrite a newer name. A space record has no such rule: a
+// republished one would make the other phone rejoin a space the person left.
+const REPUBLISH_TYPES = ['profile']
+
+// The profile exactly as putProfileRecord writes it, or nothing.
+async function profileRepublishList (ctx) {
+  const prof = (await ctx.localDb.get('profile').catch(() => null))?.value
+  const record = profileRecordOf(prof)
+  if (!record || !isProfileRecord(record)) return []
+  return [{ type: 'profile', key: 'profile', value: record }]
+}
+
+// Takes an engine that is ALREADY running and never constructs one, the same
+// never-initiates rule as putProfileRecord. Never throws: it runs off device-link
+// events, and a rejection there would take the worklet down with it.
+async function republishProfileOnce (ctx, dl) {
+  try {
+    if (!dl || typeof dl.republishRecordsOnce !== 'function') return { ok: false, why: 'no-republish' }
+    if (!dl.personalBase) return { ok: false, why: 'no-base' }
+    const res = await dl.republishRecordsOnce({ types: REPUBLISH_TYPES, list: () => profileRepublishList(ctx) })
+    _trace('dl:profileRepublish', { ok: !!(res && res.ok), already: !!(res && res.already), n: (res && res.republished) || 0, why: res && res.why })
+    return res
+  } catch (e) {
+    _trace('dl:profileRepublishFailed', { err: (e && e.message) || String(e) })
+    return { ok: false, why: 'threw' }
+  }
+}
+
+// Fire and forget, only when linking is on and the engine is already started.
+function scheduleProfileRepublish (ctx) {
+  if (!DEVICE_LINK_ENABLED || !_dlPromise) return
+  _dlPromise.then((dl) => republishProfileOnce(ctx, dl)).catch(() => {})
+}
+
 const SPACE_RECORD_KEY = (groupId) => 'space:' + groupId
 
 // Tell this person's OTHER phones that they are in this space. Same never-initiates
@@ -458,11 +503,15 @@ function getDeviceLink (ctx) {
       onEvent: (event, data) => {
         _trace('dl:' + event, safeEventData(data))
         try { ctx.emit(event, data) } catch {}
+        // A new personal base on this device: linked, or moved to a fresh base.
+        if (event === 'paired' || event === 'personalBaseRotated') scheduleProfileRepublish(ctx)
       },
     })
     await dl.start()
     return dl
   })()
+  // A phone that was already linked opens its base in start().
+  scheduleProfileRepublish(ctx)
   return _dlPromise
 }
 
@@ -502,4 +551,4 @@ async function attestSelf (devicePubkeyHex) {
   return proofHex
 }
 
-module.exports = { setProfileMirror, putProfileRecord, setSpaceMirror, putSpaceRecord, delSpaceRecord, SPACE_RECORD_KEY, isDeviceLinkStarted, isKeystoreUnreadable, attestSelf, getDeviceLink, DEVICE_LINK_ENABLED, provisionMnemonic, hasMnemonicInMemory, migrateLegacyMnemonic, LEGACY_MNEMONIC_KEY, parsePairLink, buildPairLink, setTrace, _trace: (n, d) => _trace(n, d), _safeEventData: safeEventData, _resetForTest, _groupPluginForTest }
+module.exports = { setProfileMirror, putProfileRecord, republishProfileOnce, profileRepublishList, REPUBLISH_TYPES, setSpaceMirror, putSpaceRecord, delSpaceRecord, SPACE_RECORD_KEY, isDeviceLinkStarted, isKeystoreUnreadable, attestSelf, getDeviceLink, DEVICE_LINK_ENABLED, provisionMnemonic, hasMnemonicInMemory, migrateLegacyMnemonic, LEGACY_MNEMONIC_KEY, parsePairLink, buildPairLink, setTrace, _trace: (n, d) => _trace(n, d), _safeEventData: safeEventData, _resetForTest, _groupPluginForTest, _recordsForTest: makeRecords }
