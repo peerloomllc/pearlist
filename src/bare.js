@@ -116,6 +116,29 @@ _engine = engine
 
 engine.start()
 
+// bare-kit suspends this worklet when the app goes to the background and
+// resumes it on return. Without telling the swarm, the DHT and its connections
+// sat frozen and a phone took about 2 minutes after reopening to reach another
+// one (measured in PearCare 2026-11-29: 127 s before, 29 s after, PR #36 there).
+// Hyperswarm's suspend()/resume() closes connections cleanly and, on resume,
+// refreshes the DHT and every topic. Chained so a quick background-then-front
+// runs the suspend to the end before the resume.
+if (typeof Bare !== 'undefined') {
+  let swarmStep = Promise.resolve()
+  const swarmLifecycle = (name, fn) => {
+    swarmStep = swarmStep.then(async () => {
+      const sw = engine.swarm
+      if (!sw) return
+      const t = Date.now()
+      try { await fn(sw); console.warn('[swarm] ' + name + ' in ' + (Date.now() - t) + 'ms') } catch (e) { console.warn('[swarm] ' + name + ' failed: ' + ((e && e.message) || String(e))) }
+    })
+  }
+  try {
+    Bare.on('suspend', () => swarmLifecycle('suspend', (sw) => sw.suspend()))
+    Bare.on('resume', () => swarmLifecycle('resume', (sw) => sw.resume()))
+  } catch {}
+}
+
 // Blind seeder backup (src/seeders.js). Started once the engine has its swarm,
 // which arrives with `init`. It stays idle until this device pairs with a seeder
 // or another member of a space lists one.
