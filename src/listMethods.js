@@ -1947,6 +1947,8 @@ const methods = {
       punches: { consistent: 0, random: 0, open: 0, ...(stats.punches || {}) },
       connections: (ctx.swarm && ctx.swarm.connections && ctx.swarm.connections.size) || 0,
       randomized: !!(dht && dht.randomized),
+      relayDials: relay.relayDialCount(),
+      lastDirectFailure: relay.lastDirectFailure(),
     }
   },
   'relay:set': async ({ on }, ctx) => {

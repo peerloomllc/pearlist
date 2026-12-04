@@ -4592,9 +4592,14 @@ function ListCompleteSheet ({ open, listName, onDeleteChecked, onDelete, onKeep,
 function relaySummary (s, on) {
   if (!on) return 'Off. Your phones sync only when they can connect directly.'
   const { successes = 0, attempts = 0 } = s.relaying || {}
-  if (successes > 0) return `Used for ${successes} connection${successes > 1 ? 's' : ''} since PearList started.`
-  if (attempts > 0) return `Tried ${attempts} time${attempts > 1 ? 's' : ''} since PearList started, but never connected.`
-  return 'On. Not needed yet, every connection has been direct.'
+  const dials = s.relayDials || 0
+  // The code stays in the text on purpose: a user copying this line into an email
+  // tells us exactly which direct attempt failed.
+  const why = s.lastDirectFailure ? ` Last direct try failed (${s.lastDirectFailure.code}).` : ''
+  if (successes > 0) return `Used for ${successes} connection${successes > 1 ? 's' : ''} since PearList started.${why}`
+  if (dials > 0) return `Asked the relay ${dials} time${dials > 1 ? 's' : ''} since PearList started.${why}`
+  if (attempts > 0) return `Tried ${attempts} time${attempts > 1 ? 's' : ''} since PearList started, but never connected.${why}`
+  return `On. Not needed yet, every connection has been direct.${why}`
 }
 
 // MODULE SCOPE ON PURPOSE. These were defined inside ProfileView, which gave them
