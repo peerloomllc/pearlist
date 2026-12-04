@@ -146,3 +146,50 @@ test('relayingDht: a connection error that is not a punch failure does not relay
   assert.deepEqual(calls[1].opts, {})
   relay._reset()
 })
+
+// 2026-12-04, the same user again on 1.1.20: hyperdht ends direct attempts in more
+// ways than the punch codes. Any dial that never opened now switches the peer.
+test('relayingDht: any failed direct dial switches that peer to the relay', () => {
+  const EventEmitter = require('node:events')
+  for (const code of ['CANNOT_HOLEPUNCH', 'REQUEST_TIMEOUT', 'HANDSHAKE_UNFINISHED', undefined]) {
+    const calls = []
+    const dht = { randomized: false, connect (key, opts) { const s = new EventEmitter(); calls.push({ opts, s }); return s } }
+    relay._reset()
+    relay.setUseRelay(true)
+    const w = relay.relayingDht(dht)
+    w.connect(KEY, {})
+    calls[0].s.emit('error', Object.assign(new Error('x'), code ? { code } : {}))
+    w.connect(KEY, {})
+    assert.deepEqual(calls[1].opts, { relayThrough: relay.RELAY_PUBLIC_KEY }, String(code))
+    assert.equal(relay.lastDirectFailure().code, code || 'UNKNOWN')
+    assert.equal(relay.relayDialCount(), 1)
+  }
+  relay._reset()
+})
+
+test('relayingDht: a peer that was never reached, or a dial that opened, does not switch', () => {
+  const EventEmitter = require('node:events')
+  for (const code of ['PEER_CONNECTION_FAILED', 'SUSPENDED', 'DUPLICATE_CONNECTION']) {
+    const calls = []
+    const dht = { randomized: false, connect (key, opts) { const s = new EventEmitter(); calls.push({ opts, s }); return s } }
+    relay._reset()
+    relay.setUseRelay(true)
+    const w = relay.relayingDht(dht)
+    w.connect(KEY, {})
+    calls[0].s.emit('error', Object.assign(new Error('x'), { code }))
+    w.connect(KEY, {})
+    assert.deepEqual(calls[1].opts, {}, code)
+    assert.equal(relay.lastDirectFailure(), null)
+  }
+  const calls = []
+  const dht = { randomized: false, connect (key, opts) { const s = new EventEmitter(); calls.push({ opts, s }); return s } }
+  relay._reset()
+  relay.setUseRelay(true)
+  const w = relay.relayingDht(dht)
+  w.connect(KEY, {})
+  calls[0].s.emit('open')
+  calls[0].s.emit('error', Object.assign(new Error('x'), { code: 'ETIMEDOUT' }))
+  w.connect(KEY, {})
+  assert.deepEqual(calls[1].opts, {}, 'opened, then dropped: the path was fine')
+  relay._reset()
+})

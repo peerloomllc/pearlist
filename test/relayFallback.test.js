@@ -39,11 +39,11 @@ async function startRelayNode (bootstrap) {
 // Every dial that does not ask for the relay fails the way an unpunchable mobile
 // network does when the phone has not learned its NAT type yet. Counts the dials
 // that did ask.
-function directDialsFail (dht, relayKey, counts) {
+function directDialsFail (dht, relayKey, counts, code = 'HOLEPUNCH_PROBE_TIMEOUT') {
   function connect (key, opts = {}) {
     const socket = dht.connect(key, opts)
     if (opts.relayThrough && b4a.equals(opts.relayThrough, relayKey)) counts.relayed++
-    else queueMicrotask(() => socket.destroy(Object.assign(new Error('simulated'), { code: 'HOLEPUNCH_PROBE_TIMEOUT' })))
+    else queueMicrotask(() => socket.destroy(Object.assign(new Error('simulated'), { code })))
     return socket
   }
   return new Proxy(dht, {
@@ -55,7 +55,7 @@ function directDialsFail (dht, relayKey, counts) {
   })
 }
 
-function phone ({ bootstrap, relayKey, withFix, counts }) {
+function phone ({ bootstrap, relayKey, withFix, counts, code }) {
   // Same policy as relay.swarmRelayThrough, with the test key. The real DHT's
   // `randomized` is false on a testnet, which matches a phone that has not
   // finished sampling its NAT.
@@ -63,20 +63,20 @@ function phone ({ bootstrap, relayKey, withFix, counts }) {
     bootstrap,
     relayThrough: (force, sw) => relay.relayThroughFor({ force, randomized: !!sw.dht.randomized, useRelay: true, relayKey }),
   })
-  const failing = directDialsFail(swarm.dht, relayKey, counts)
+  const failing = directDialsFail(swarm.dht, relayKey, counts, code)
   swarm.dht = withFix ? relay.relayingDht(failing, { relayKey }) : failing
   swarm.on('connection', (conn) => conn.on('error', () => {}))
   return swarm
 }
 
-async function tryToConnect (ms, withFix) {
+async function tryToConnect (ms, withFix, code) {
   const testnet = await createTestnet(3)
   const node = await startRelayNode(testnet.bootstrap)
   relay._reset()
   relay.setUseRelay(true)
   const counts = { relayed: 0 }
-  const android = phone({ bootstrap: testnet.bootstrap, relayKey: node.key, withFix, counts })
-  const iphone = phone({ bootstrap: testnet.bootstrap, relayKey: node.key, withFix, counts })
+  const android = phone({ bootstrap: testnet.bootstrap, relayKey: node.key, withFix, counts, code })
+  const iphone = phone({ bootstrap: testnet.bootstrap, relayKey: node.key, withFix, counts, code })
   try {
     const topic = b4a.alloc(32, 9)
     const connected = new Promise((resolve) => android.once('connection', () => resolve(true)))
@@ -104,6 +104,15 @@ test('without the fix: two phones whose direct dials time out never connect', { 
 
 test('with the fix: the next dial asks the relay and the phones connect', { timeout: 60000 }, async () => {
   const { ok, relayed } = await tryToConnect(20000, true)
+  assert.ok(relayed > 0, 'asked the relay')
+  assert.equal(ok, true, 'connected')
+})
+
+// 2026-12-04: the same user on 1.1.20, still no sync on mobile data. A phone told
+// the other one cannot be holepunched gets CANNOT_HOLEPUNCH, which the first fix
+// did not count.
+test('a dial refused as CANNOT_HOLEPUNCH also falls back to the relay', { timeout: 60000 }, async () => {
+  const { ok, relayed } = await tryToConnect(20000, true, 'CANNOT_HOLEPUNCH')
   assert.ok(relayed > 0, 'asked the relay')
   assert.equal(ok, true, 'connected')
 })
