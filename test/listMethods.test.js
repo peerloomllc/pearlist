@@ -690,6 +690,27 @@ test('device-link starts on the shared runtime and derives a stable identity', a
   await engine.close()
 })
 
+// Found in PearPetal 2026-12-04 (PR #195): engine.close() left device-link
+// running on the closed store, and a later append to its personal base looped
+// in Autobase at 100% CPU. Closing the engine stops device-link first.
+test('closing the engine stops device-link first', async (t) => {
+  const { engine, call } = driver()
+  await call('init', {})
+  deviceLink._resetForTest()
+  t.after(() => deviceLink._resetForTest())
+  const ctx = { engine, store: engine.store, swarm: engine.swarm, localDb: engine.localDb, emit: () => {} }
+  const dl = await deviceLink.getDeviceLink(ctx)
+  const base = dl.personalBase
+  let stopped = 0
+  const stop = dl.stop.bind(dl)
+  dl.stop = async () => { stopped++; return stop() }
+  await engine.close()
+  assert.equal(stopped, 1, 'device-link was stopped')
+  assert.equal(deviceLink.isDeviceLinkStarted(), false, 'no running device-link is left behind')
+  assert.equal(dl.personalBase === null, true, 'its personal base was let go')
+  if (base) assert.equal(base.closed, true, 'and closed')
+})
+
 test('a phrase left on disk by the old build is moved to the keystore and deleted', async (t) => {
   // Fixing where NEW phrases go would be half a fix: a device that ran slice 1
   // has one in localDb, in plaintext, and that is the copy that matters.
