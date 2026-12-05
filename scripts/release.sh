@@ -690,15 +690,14 @@ fi
 # ---------------------------------------------------------------------------
 # 3. Build signed release APK (and AAB if publishing to Google Play)
 # ---------------------------------------------------------------------------
-# Stop any warm Gradle daemons first. A daemon that started under a different
-# JDK (e.g. the system-default JDK 25 from a prior `./gradlew` invocation)
-# forwards its JVM to bundletool, which silently fails the signReleaseBundle
-# task with "A failure occurred while executing BundleToolRunnable". Killing
-# the daemon forces a fresh JVM on the pinned JDK we just exported above.
-echo "==> Stopping any warm Gradle daemons (so the next build picks up JAVA_HOME)..."
-(
-  cd android && ./gradlew --stop > /dev/null 2>&1 || true
-)
+# The release build runs with --no-daemon: a fresh Gradle JVM on the pinned JDK
+# exported above. A warm daemon that started under a different JDK (e.g. the
+# system-default JDK 25 from a prior `./gradlew` invocation) forwards its JVM to
+# bundletool, which silently fails the signReleaseBundle task with "A failure
+# occurred while executing BundleToolRunnable". This used to run `./gradlew
+# --stop` instead, which stops every daemon of that Gradle version, including
+# another app's release build in progress (PearList's died while PearPetal's
+# ran, 2026-12-04).
 
 echo "==> Building signed release APK (this takes a few minutes)..."
 # Compress the native libraries in the SIDELOAD APK, and only there.
@@ -726,14 +725,14 @@ echo "==> Building signed release APK (this takes a few minutes)..."
 # cannot narrow a variant that already has both. Both the APK and the AAB get it.
 (
   export KEYSTORE_FILE KEY_ALIAS KEYSTORE_PASSWORD KEY_PASSWORD APP_VERSION APP_VERSION_CODE
-  cd android && ./gradlew assembleRelease -q -Pexpo.useLegacyPackaging=true -PreactNativeArchitectures=arm64-v8a
+  cd android && ./gradlew --no-daemon assembleRelease -q -Pexpo.useLegacyPackaging=true -PreactNativeArchitectures=arm64-v8a
 )
 
 if $PUBLISH_PLAY; then
   echo "==> Building signed release AAB for Google Play..."
   (
     export KEYSTORE_FILE KEY_ALIAS KEYSTORE_PASSWORD KEY_PASSWORD APP_VERSION APP_VERSION_CODE
-    cd android && ./gradlew bundleRelease -q -PreactNativeArchitectures=arm64-v8a
+    cd android && ./gradlew --no-daemon bundleRelease -q -PreactNativeArchitectures=arm64-v8a
   )
 fi
 
