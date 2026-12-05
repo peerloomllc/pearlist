@@ -66,10 +66,11 @@ test('iOS: both build scripts sign each target with its own profile before archi
   assert.match(read('scripts/ios-signing.rb'), /'PearListShare' => share_profile/)
 })
 
-test('iOS: the router ignores the share link, so it cannot remount the shell', async () => {
-  const src = read('app/+native-intent.tsx')
-  const fn = new Function(src.replace(/export function/, 'return function').replace(/\{ path, initial \}: \{ path: string, initial: boolean \}/, '{ path, initial }'))()
-  assert.equal(fn({ path: 'pearlist://share', initial: false }), null)
-  assert.equal(fn({ path: 'pearlist://share', initial: true }), '/')
-  assert.equal(fn({ path: 'pear://pearlist/join?x=1', initial: false }), 'pear://pearlist/join?x=1')
+test('iOS: the router ignores the share link, so it cannot remount the shell', () => {
+  // app/+native-intent.tsx defers to src/shell/systemLink.js (test/systemLink.test.js).
+  const { routeForSystemLink } = require('../src/shell/systemLink')
+  assert.equal(routeForSystemLink('pearlist://share', false), null)
+  assert.equal(routeForSystemLink('pearlist://share', true), '/')
+  assert.equal(routeForSystemLink('pear://pearlist/join?x=1', false), null)
+  assert.equal(routeForSystemLink('pear://pearlist/join?x=1', true), 'pear://pearlist/join?x=1')
 })
