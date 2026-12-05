@@ -474,12 +474,14 @@ function getDeviceLink (ctx) {
     return Promise.reject(new Error('secure storage is unavailable, so device linking is off this session'))
   }
   if (_dlPromise) return _dlPromise
-  _dlPromise = (async () => {
+  let dl = null
+  let closed = false
+  const p = _dlPromise = (async () => {
     // The shell persists it; see makeKeystore. Wired here because ctx.emit is
     // only available once a method has run.
     _emitMnemonic = (m) => { try { ctx.emit('deviceLink:mnemonic', { mnemonic: m }) } catch {} }
     await migrateLegacyMnemonic(ctx)
-    const dl = createDeviceLink({
+    dl = createDeviceLink({
       store: ctx.store,
       swarm: ctx.swarm,
       localDb: ctx.localDb,
@@ -508,11 +510,28 @@ function getDeviceLink (ctx) {
       },
     })
     await dl.start()
+    // The engine closed while this was starting: stop what start opened.
+    if (closed) { try { await dl.stop() } catch {} throw new Error('the engine closed') }
     return dl
   })()
   // A phone that was already linked opens its base in start().
   scheduleProfileRepublish(ctx)
-  return _dlPromise
+  // Stop device-link before the engine closes the store it shares. Left
+  // running, its personal base outlives the store: a later append then loops
+  // in Autobase's _appendBatch at 100% CPU, because a base on a closed store
+  // never flushes and is not closing (found in PearPetal, PR #195).
+  const engine = ctx.engine
+  if (engine && typeof engine.close === 'function') {
+    const close = engine.close
+    engine.close = async (...args) => {
+      engine.close = close
+      closed = true
+      if (_dlPromise === p) _dlPromise = null
+      if (dl) { try { await dl.stop() } catch {} }
+      return close(...args)
+    }
+  }
+  return p
 }
 
 function _resetForTest () { _dlPromise = null; _attestCache = null; _mnemonic = null; _keystoreUnreadable = false }
