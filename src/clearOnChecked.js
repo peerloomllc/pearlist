@@ -32,10 +32,13 @@
 // on       - the device-local setting
 // checked  - the state the item is moving TO (true when it is being ticked off)
 // listKind - the open list's kind ('shopping', 'chore', 'note', ...)
-function shouldClear ({ on, checked, listKind }) {
+// crew     - the item is one person's copy of a chore given to several people
+//            (src/crews.js). Never cleared: the others still count it.
+function shouldClear ({ on, checked, listKind, crew }) {
   if (!on) return false
   if (!checked) return false
   if (listKind === 'chore') return false
+  if (crew) return false
   return true
 }
 

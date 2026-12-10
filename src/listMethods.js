@@ -22,6 +22,7 @@ const { getDeviceLink, DEVICE_LINK_ENABLED, parsePairLink, buildPairLink, provis
 const { decideProfileMirror, shouldFetchAvatar } = require('./profileSync')
 const { photoMethods, prefetchRows, notePhotos } = require('./photos')
 const seeders = require('./seeders')
+const { crewOf, crewMates, planCrew, copyFor, savedCrews, withCrew, withoutCrew } = require('./crews')
 
 // Offline keyword aisle classifier for the worklet-side ai:categorize methods.
 // `classifyItem` is the single seam a smarter classifier would swap into; the RN
@@ -661,6 +662,24 @@ function signRow (ctx, value) {
 
 async function putRow (ctx, groupId, key, value) {
   await ctx.append(groupId, { type: 'put', key, value: signRow(ctx, value) })
+}
+
+// One chore for several people (src/crews.js). The other live copies of `row`'s
+// chore, `row` itself excluded. Empty for a plain item, so callers can fan out
+// unconditionally.
+async function crewSiblings (base, listId, row) {
+  if (!crewOf(row)) return []
+  const rows = []
+  for await (const { value } of base.view.createReadStream(itemRange(listId))) if (value) rows.push(value)
+  return crewMates(rows, row).filter((r) => r.id !== row.id)
+}
+
+// Write the same change to every other copy of a chore. `change(row)` returns the
+// new row. Ticking never comes through here: each person's done mark is their own.
+async function fanOut (ctx, groupId, base, listId, row, change) {
+  for (const mate of await crewSiblings(base, listId, row)) {
+    await putRow(ctx, groupId, itemKey(listId, mate.id), change(mate))
+  }
 }
 
 // Owner-only edit of the `space` row's `evicted` map (read-modify-write, so it
@@ -2379,8 +2398,13 @@ const methods = {
     const next = normalizeRepeat(repeat)
     const { repeatEvery, repeatDays, repeatFrom, repeatFor, ...rest } = existing
     const row = { ...rest, repeat: next }
-    Object.assign(row, repeatRefinement(next, every, days, Date.now()))
+    const refinement = repeatRefinement(next, every, days, Date.now())
+    Object.assign(row, refinement)
     await putRow(ctx, groupId, itemKey(listId, itemId), row)
+    await fanOut(ctx, groupId, base, listId, existing, (mate) => {
+      const { repeatEvery: _e, repeatDays: _d, repeatFrom: _f, repeatFor: _r, ...m } = mate // eslint-disable-line no-unused-vars
+      return { ...m, repeat: next, ...refinement }
+    })
     const sched = scheduleOf(row)
     return { repeat: next, ...(sched && sched.every > 1 ? { every: sched.every } : {}), ...(sched && sched.days ? { days: sched.days } : {}) }
   },
@@ -2397,6 +2421,7 @@ const methods = {
     if (note !== undefined) patch.note = note ? String(note).slice(0, 2000) : ''
     if (url !== undefined) patch.url = cleanUrl(url)
     await putRow(ctx, groupId, itemKey(listId, itemId), { ...existing, ...patch })
+    await fanOut(ctx, groupId, base, listId, existing, (mate) => ({ ...mate, ...patch }))
     return { ok: true }
   },
 
@@ -2405,6 +2430,59 @@ const methods = {
     const existing = await readRow(base, itemKey(listId, itemId))
     if (!existing || existing.deleted) throw new Error('item not found')
     await putRow(ctx, groupId, itemKey(listId, itemId), { ...existing, assignee: assignee ? String(assignee) : null })
+    return { ok: true }
+  },
+
+  // Give one chore to any number of people (src/crews.js, GH #276). `assignees` is
+  // the full set wanted afterwards. Two or more makes it a crew: one ordinary item
+  // per person, sharing a `crew` id. Unticked people lose their copy; unticking
+  // everyone leaves one unassigned item. One person on a plain item is exactly
+  // item:assign.
+  'item:assignMany': async ({ groupId, listId, itemId, assignees }, ctx) => {
+    const base = viewFor(ctx, groupId)
+    const existing = await readRow(base, itemKey(listId, itemId))
+    if (!existing || existing.deleted) throw new Error('item not found')
+    const mates = [existing, ...await crewSiblings(base, listId, existing)]
+    const plan = planCrew(mates, (Array.isArray(assignees) ? assignees : []).map(String), newEntityId())
+    const withCrewId = (row) => plan.crew ? { ...row, crew: plan.crew } : row
+    for (const row of plan.keep) {
+      if (plan.crew && row.crew !== plan.crew) await putRow(ctx, groupId, itemKey(listId, row.id), withCrewId(row))
+    }
+    for (const { row, assignee } of plan.reassign) {
+      await putRow(ctx, groupId, itemKey(listId, row.id), withCrewId({ ...row, assignee }))
+    }
+    const now = Date.now()
+    for (const assignee of plan.create) {
+      const id = newEntityId()
+      await putRow(ctx, groupId, itemKey(listId, id), copyFor(existing, { id, assignee, crew: plan.crew, createdBy: pubkeyHex(ctx), now }))
+    }
+    for (const row of plan.remove) await putRow(ctx, groupId, itemKey(listId, row.id), { ...row, deleted: true })
+    return { ok: true, crew: plan.crew, created: plan.create.length, removed: plan.remove.length }
+  },
+
+  // Saved groups ("the kids"), on the `space` row. Everyone reads them; only the
+  // owner (or the owner's other phone, on an armed space) saves or deletes, which
+  // is the same gate applyListOp enforces for that row.
+  'crew:list': async ({ groupId }, ctx) => {
+    const base = viewFor(ctx, groupId)
+    const meta = await readRow(base, 'space')
+    return { crews: savedCrews(meta), canEdit: await canActAsOwner(ctx, base, meta) }
+  },
+  'crew:save': async ({ groupId, crewId, name, members }, ctx) => {
+    const base = viewFor(ctx, groupId)
+    const meta = await readRow(base, 'space')
+    if (!await canActAsOwner(ctx, base, meta)) throw new Error('only the owner can change groups')
+    const id = typeof crewId === 'string' && /^[0-9a-f]{32}$/.test(crewId) ? crewId : newEntityId()
+    const crews = withCrew(meta, { id, name, members, now: Date.now() })
+    if (!crews) throw new Error('a group needs a name')
+    await putRow(ctx, groupId, 'space', { ...meta, crews })
+    return { crewId: id }
+  },
+  'crew:delete': async ({ groupId, crewId }, ctx) => {
+    const base = viewFor(ctx, groupId)
+    const meta = await readRow(base, 'space')
+    if (!await canActAsOwner(ctx, base, meta)) throw new Error('only the owner can change groups')
+    await putRow(ctx, groupId, 'space', { ...meta, crews: withoutCrew(meta, crewId) })
     return { ok: true }
   },
 
@@ -2433,6 +2511,7 @@ const methods = {
     // which is a DEVICE identity and sent it to the wrong phone.
     const remindBy = next === null ? null : pubkeyHex(ctx)
     await putRow(ctx, groupId, itemKey(listId, itemId), { ...existing, remindAt: next, remindBy })
+    await fanOut(ctx, groupId, base, listId, existing, (mate) => ({ ...mate, remindAt: next, remindBy }))
     return { remindAt: next, remindBy }
   },
 
@@ -2501,11 +2580,15 @@ const methods = {
     }
   },
 
-  'item:delete': async ({ groupId, listId, itemId }, ctx) => {
+  // `all` deletes every copy of a chore given to several people (the single row
+  // everyone else sees). Without it only this copy goes, so a person removing
+  // their own copy does not remove everyone's.
+  'item:delete': async ({ groupId, listId, itemId, all }, ctx) => {
     const base = viewFor(ctx, groupId)
     const existing = await readRow(base, itemKey(listId, itemId))
     if (!existing) throw new Error('item not found')
     await putRow(ctx, groupId, itemKey(listId, itemId), { ...existing, deleted: true })
+    if (all === true) await fanOut(ctx, groupId, base, listId, existing, (mate) => ({ ...mate, deleted: true }))
     return { ok: true }
   },
 
@@ -2559,6 +2642,7 @@ const methods = {
     if (by === 'user' && (category == null || category === '')) {
       const { category: _c, catBy: _b, ...rest } = existing
       await putRow(ctx, groupId, itemKey(listId, itemId), rest)
+      await fanOut(ctx, groupId, base, listId, existing, ({ category: _mc, catBy: _mb, ...m }) => m) // eslint-disable-line no-unused-vars
       return { category: null }
     }
     // A built-in aisle, or - only when the user chose it by hand - a sanitized
@@ -2572,6 +2656,7 @@ const methods = {
     const next = { ...existing, category: aisle }
     if (by === 'user') next.catBy = 'user'
     await putRow(ctx, groupId, itemKey(listId, itemId), next)
+    if (by === 'user') await fanOut(ctx, groupId, base, listId, existing, (mate) => ({ ...mate, category: aisle, catBy: 'user' }))
     return { category: aisle, catBy: next.catBy }
   },
 
@@ -2599,7 +2684,7 @@ const methods = {
 }
 
 // Photos on items (src/photos.js). Spread in last so the helpers above are defined.
-Object.assign(methods, photoMethods({ viewFor, readRow, putRow }))
+Object.assign(methods, photoMethods({ viewFor, readRow, putRow, crewSiblings }))
 
 module.exports = methods
 // Exported for tests only. isUntouchedProfile decides whether the linked-device

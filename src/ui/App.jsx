@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import QRCode from 'qrcode'
 import jsQR from 'jsqr'
@@ -17,7 +17,8 @@ import { orderCards, moveCard } from '../cardOrder.js'
 import { addCategory } from '../addToGroup.js'
 import { pairLinkProblem } from '../linkShape.js'
 import { problem, terminated } from '../userText.js'
-import { isMyRow, isMine } from '../selfKeys.js'
+import { isMyRow, isMine, myDeviceKeys } from '../selfKeys.js'
+import { collapseCrews, crewOf } from '../crews.js'
 import { deviceRemovalMessage } from '../removalText.js'
 import { syncTrouble } from '../syncStatus.js'
 import { itemPresets, dailyPresets, describeWhen, stepDays, stepMinutes, defaultExact } from '../reminderPresets.js'
@@ -625,6 +626,80 @@ function AssigneePickerSheet ({ open, onClose, members, selfPubkey, current, onP
   )
 }
 
+// The keys in `selected` that belong to member `m`. A person can sit in the set
+// under any of their phones' keys (an older assignment), and those must be kept as
+// they are: swapping one for another key would remove that copy and make a new
+// one, losing its tick.
+function keysOf (m, selected) {
+  const mine = new Set([m.pubkey, ...(m.keys || [])])
+  return selected.filter((k) => mine.has(k))
+}
+
+// Pick any number of people for one item (GH #276). Saved groups sit on top and
+// tick all their members at once; each person can still be unticked after.
+function MultiAssigneePickerSheet ({ open, onClose, members, selfPubkey, current = [], crews = [], onDone }) {
+  const [sel, setSel] = useState([])
+  useEffect(() => { if (open) setSel(current) }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
+  const rowStyle = { display: 'flex', alignItems: 'center', gap: sp.md, width: '100%', padding: `${sp.md}px ${sp.xs}px`, background: 'none', border: 'none', borderTop: `1px solid ${c.divider}`, cursor: 'pointer', color: c.text.primary, fontSize: 16, fontWeight: 300 }
+  const toggle = (m) => setSel((cur) => keysOf(m, cur).length ? cur.filter((k) => !keysOf(m, [k]).length) : [...cur, m.pubkey])
+  const addGroup = (g) => setSel((cur) => {
+    const next = [...cur]
+    for (const k of g.members) {
+      const m = memberFor(members, k)
+      if (m && !keysOf(m, next).length) next.push(m.pubkey)
+    }
+    return next
+  })
+  const live = crews.map((g) => ({ ...g, people: g.members.map((k) => memberFor(members, k)).filter(Boolean) })).filter((g) => g.people.length)
+  return (
+    <BottomSheet open={open} onClose={onClose} title='Assign to' z={110}>
+      {live.length ? (
+        <>
+          <div style={{ color: c.text.secondary, fontSize: 12, fontWeight: 500, textTransform: 'uppercase', letterSpacing: 0.6, padding: `${sp.xs}px ${sp.xs}px ${sp.sm}px` }}>Groups</div>
+          {live.map((g) => (
+            <button key={g.id} onClick={() => addGroup(g)} style={rowStyle}>
+              <UsersThree size={24} color={c.text.secondary} weight='regular' style={{ width: 32, flexShrink: 0 }} />
+              <span style={{ flex: 1, textAlign: 'left' }}>{g.name}</span>
+              <AvatarStack keys={g.people.map((m) => m.pubkey)} members={members} />
+            </button>
+          ))}
+          <div style={{ color: c.text.secondary, fontSize: 12, fontWeight: 500, textTransform: 'uppercase', letterSpacing: 0.6, padding: `${sp.lg}px ${sp.xs}px ${sp.sm}px` }}>People</div>
+        </>
+      ) : null}
+      <button onClick={() => setSel([])} style={rowStyle}>
+        <div style={{ width: 32, height: 32, borderRadius: '50%', border: `1px dashed ${c.text.muted}`, flexShrink: 0 }} />
+        <span style={{ flex: 1, textAlign: 'left' }}>Nobody</span>
+        {sel.length === 0 ? <Check size={18} color={c.primary} weight='bold' /> : null}
+      </button>
+      {members.map((m) => (
+        <button key={m.pubkey} onClick={() => toggle(m)} role='checkbox' aria-checked={keysOf(m, sel).length > 0} style={rowStyle}>
+          <Avatar name={m.displayName} avatar={m.avatar} size={32} />
+          <span style={{ flex: 1, textAlign: 'left' }}>{isMyRow(m, selfPubkey) ? m.displayName + ' (You)' : m.displayName}</span>
+          {keysOf(m, sel).length ? <Check size={18} color={c.primary} weight='bold' /> : null}
+        </button>
+      ))}
+      <div style={{ marginTop: sp.base }}>
+        <Button onClick={() => { onDone(sel); onClose() }}>Done</Button>
+      </div>
+    </BottomSheet>
+  )
+}
+
+// Up to three overlapping avatars, then "+N".
+function AvatarStack ({ keys, members, size = 22, done }) {
+  const shown = keys.slice(0, 3)
+  return (
+    <span style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
+      {shown.map((k, i) => (
+        <span key={k + i} style={{ marginLeft: i ? -size / 3 : 0, borderRadius: '50%', boxShadow: `0 0 0 2px ${c.surface.base}`, opacity: done && !done[i] ? 0.45 : 1, display: 'flex' }}>
+          <AssigneeAvatar pubkey={k} members={members} size={size} />
+        </span>
+      ))}
+      {keys.length > 3 ? <span style={{ marginLeft: 4, color: c.text.muted, fontSize: 12 }}>+{keys.length - 3}</span> : null}
+    </span>
+  )
+}
+
 // Pick a grocery aisle for an item (item detail -> Aisle row). Lists every known
 // aisle, so an item can be filed into one that has no items yet - which drag
 // cannot reach, since an empty aisle renders no drop target. Writes via the same
@@ -906,10 +981,13 @@ function ItemRow ({ item, groupId, members, onToggle, onOpen, onPhoto, dragHandl
           {item.qty > 1 ? <span style={{ fontFamily: MONO, fontSize: 12, color: c.text.secondary, background: c.surface.elevated, borderRadius: r.sm, padding: '1px 6px', flexShrink: 0 }}>×{item.qty}</span> : null}
         </span>
         {item.note ? <span style={{ color: c.text.muted, fontSize: 13, fontWeight: 300, lineHeight: 1.3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '100%' }}>{item.note}</span> : null}
+        {item.crewRows ? <span style={{ color: c.text.muted, fontSize: 13, fontWeight: 300 }}>{`${item.crewDone} of ${item.crewRows.length} done`}</span> : null}
       </button>
       {item.photo ? <PhotoThumb groupId={groupId} item={item} onClick={() => onPhoto?.(item)} /> : null}
       {link ? <button onClick={(e) => { e.stopPropagation(); openUrl(link) }} aria-label='Open link' style={{ width: 34, height: 34, flexShrink: 0, background: 'none', border: 'none', cursor: 'pointer', color: c.accent, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><LinkIcon /></button> : null}
-      <AssigneeAvatar pubkey={item.assignee} members={members} size={24} />
+      {item.crewRows
+        ? <AvatarStack keys={item.crewRows.map((r) => r.assignee)} done={item.crewRows.map((r) => !!r.checked)} members={members} size={24} />
+        : <AssigneeAvatar pubkey={item.assignee} members={members} size={24} />}
       {dragHandle ? <span
         onTouchStart={(e) => { e.stopPropagation(); dragHandle.onTouchStart?.(e) }}
         onPointerDown={(e) => { e.stopPropagation(); dragHandle.onPointerDown?.(e) }}
@@ -1772,7 +1850,9 @@ export default function App () {
   const [listView, setListViewState] = useState(loadListView)
   const setListView = useCallback((v) => { setListViewState(v); saveListView(v) }, [])
   const [openListId, setOpenListId] = useState(null)
-  const [items, setItems] = useState([])
+  // Raw rows as stored. `items` (below, once members are known) is what this person
+  // sees: a chore given to several people collapses to one row (src/crews.js).
+  const [rawItems, setItems] = useState([])
   const [itemsListId, setItemsListId] = useState(null) // which list `items` belongs to
   // STATE, not a ref, and that is the whole trick. A ref would work on a cold start
   // (the rows arrive later, so the effect re-runs anyway) and silently do nothing
@@ -1796,6 +1876,9 @@ export default function App () {
   const [syncStatus, setSyncStatus] = useState(null)
   const [revoke, setRevoke] = useState(null)               // hard-revocation status for the active space
   const [selfPubkey, setSelfPubkey] = useState(null)
+  const items = useMemo(() => collapseCrews(rawItems, new Set(myDeviceKeys(members, selfPubkey))), [rawItems, members, selfPubkey])
+  // Saved groups ("the kids") for the open space, and whether I may change them.
+  const [crews, setCrews] = useState({ crews: [], canEdit: false })
   const [banner, setBanner] = useState(null)     // transient toast (e.g. "Alex joined")
   const [shared, setShared] = useState(null)     // text or pictures shared in from another app
   const [navRequest, setNavRequest] = useState(null) // { groupId, listId } from a notification tap
@@ -1873,8 +1956,10 @@ export default function App () {
   const loadMembers = useCallback(async (groupId, self) => {
     const ms = await call('member:getAll', { groupId }).catch(() => [])
     const rm = await call('member:getRemoved', { groupId }).catch(() => [])
+    const cr = await call('crew:list', { groupId }).catch(() => null)
     setMembers(ms)
     setRemovedMembers(rm)
+    setCrews(cr && Array.isArray(cr.crews) ? cr : { crews: [], canEdit: false })
     // AND RE-READ THE SPACES LIST IF OWNERSHIP HAS MOVED UNDER US.
     //
     // `spaces[].owner` is what swaps trash for leave and gates Remove / Add back, and
@@ -2807,10 +2892,13 @@ export default function App () {
     return () => { live = false; clearTimeout(t) }
   }, [draft, openListId])
   async function toggleItem (item) {
+    // A chore given to several people: each person ticks their own copy, so the
+    // shared row opens the sheet where each person's tick lives.
+    if (item.crewRows) { setSheet({ type: 'item', item }); return }
     const nowChecked = !item.checked
     // "Clear when checked" (src/clearOnChecked.js). The rule lives there because it
     // is mostly exceptions; here we only act on it.
-    const clearing = shouldClear({ on: clearOnChecked, checked: nowChecked, listKind: openList?.kind })
+    const clearing = shouldClear({ on: clearOnChecked, checked: nowChecked, listKind: openList?.kind, crew: !!crewOf(item) })
     setItems((cur) => clearing ? cur.filter(i => i.id !== item.id) : cur.map(i => i.id === item.id ? { ...i, checked: nowChecked } : i)) // optimistic
     await call('item:toggle', { groupId: gid, listId: openListId, itemId: item.id, checked: nowChecked })
     // TOGGLE FIRST, THEN DELETE, rather than deleting outright. The check is what
@@ -2841,6 +2929,15 @@ export default function App () {
   // Swipe-delete: remove the item, then offer a 3s undo. Undo re-creates it with
   // its fields (a new row, since the delete is a no-resurrection tombstone).
   async function swipeDeleteItem (item) {
+    // The shared row of a chore given to several people deletes every copy. Undo
+    // could only bring back one plain item, so it asks first instead.
+    if (item.crewRows) {
+      const ok = await askConfirm({ title: `Delete "${item.text}"?`, message: `This removes it for all ${item.crewRows.length} people it is assigned to.`, confirmLabel: 'Delete', danger: true })
+      if (!ok) return
+      await call('item:delete', { groupId: gid, listId: openListId, itemId: item.id, all: true })
+      await loadItems(gid, openListId)
+      return
+    }
     const snap = { text: item.text, qty: item.qty, note: item.note, url: item.url, assignee: item.assignee, checked: !!item.checked }
     setItems((cur) => cur.filter(i => i.id !== item.id)) // optimistic
     await call('item:delete', { groupId: gid, listId: openListId, itemId: item.id })
@@ -3022,7 +3119,9 @@ export default function App () {
   // everyone, which is the point for a shared chore list.
   async function resetOpenList () {
     if (!gid || !openListId) return
-    const checked = items.filter((i) => i.checked)
+    // Raw rows: every person's copy of a shared chore reopens, not just the ones
+    // where everybody had finished.
+    const checked = rawItems.filter((i) => i.checked)
     setSheet(null)
     if (!checked.length) return
     setItems((cur) => cur.map((i) => ({ ...i, checked: false }))) // optimistic
@@ -3048,9 +3147,9 @@ export default function App () {
       danger: true,
     })
     if (!ok) return
-    const ids = new Set(checked.map((i) => i.id))
+    const ids = new Set(checked.flatMap((i) => i.crewRows ? i.crewRows.map((r) => r.id) : [i.id]))
     setItems((cur) => cur.filter((i) => !ids.has(i.id))) // optimistic
-    for (const it of checked) await call('item:delete', { groupId: gid, listId: openListId, itemId: it.id })
+    for (const it of checked) await call('item:delete', { groupId: gid, listId: openListId, itemId: it.id, ...(it.crewRows ? { all: true } : {}) })
     await loadItems(gid, openListId)
   }
   async function applyTheme (mode) { setTheme(mode); setThemeMode(mode) }
@@ -3267,7 +3366,10 @@ export default function App () {
       <NotifySheet open={sheet === 'notifyMode'} current={effectiveNotifyMode(openList)} onClose={() => setSheet(null)} onSave={(mode) => setNotifyMode(openListId, mode)} />
       <ListCompleteSheet open={sheet === 'listComplete'} listName={openList?.name} onClose={() => setSheet(null)} onDeleteChecked={() => deleteCheckedItems({ confirmed: true })} onDelete={deleteOpenList} onKeep={() => setSheet(null)} onStopShowing={() => { setAllDonePrompt(false); setSheet(null) }} />
       <CategorySheet open={sheet === 'newListCategory'} title={`Category for "${listDraft.trim()}"`} current='list' onClose={() => setSheet(null)} onSave={createListWithKind} />
-      <MembersSheet open={sheet === 'members'} onClose={() => setSheet(null)} members={members} selfPubkey={selfPubkey} spaceName={activeSpace?.name} isOwner={!!activeSpace?.owner} onRemove={removeMember} removed={removedMembers} onRestore={restoreMember} revoke={revoke} />
+      <MembersSheet open={sheet === 'members'} onClose={() => setSheet(null)} members={members} selfPubkey={selfPubkey} spaceName={activeSpace?.name} isOwner={!!activeSpace?.owner} onRemove={removeMember} removed={removedMembers} onRestore={restoreMember} revoke={revoke}
+        crews={crews.crews} canEditCrews={crews.canEdit}
+        onSaveCrew={async (g) => { await call('crew:save', { groupId: gid, crewId: g.id, name: g.name, members: g.members }); await loadMembers(gid, selfPubkey) }}
+        onDeleteCrew={async (g) => { await call('crew:delete', { groupId: gid, crewId: g.id }); await loadMembers(gid, selfPubkey) }} />
       <DeleteSpaceSheet open={sheet === 'deleteSpace'} onClose={() => { setSheet(null); setDeleteTarget(null) }} spaceName={deleteTarget?.name} onConfirm={() => deleteSpace(deleteTarget?.groupId)} />
       <LightningWalletModal open={sheet === 'wallet'} detected={lnDetected} onClose={() => setSheet(null)} />
       <DonationReminderModal open={donateReminder} onDismiss={() => setDonateReminder(false)} onDonate={() => { setDonateReminder(false); goTab('about') }} />
@@ -3279,12 +3381,15 @@ export default function App () {
       <ItemSheet
         open={!!sheet && sheet.type === 'item'} item={sheet?.item} groupId={gid} onViewPhoto={(item) => setViewPhoto(item)}
         onPhotoChanged={() => loadItems(gid, openListId)} kind={openList?.kind} noun={groupNoun} builtins={groupBuiltins} members={members} selfPubkey={selfPubkey} onClose={() => setSheet(null)}
+        mates={sheet?.type === 'item' && crewOf(sheet.item) ? rawItems.filter((r) => !r.deleted && crewOf(r) === crewOf(sheet.item)) : []}
+        crews={crews.crews}
+        onToggleCopy={async (row) => { await call('item:toggle', { groupId: gid, listId: openListId, itemId: row.id, checked: !row.checked }); await loadItems(gid, openListId) }}
         customAisles={isGroceryList
           ? [...new Set([...items.map((i) => i.category).filter((cat) => cat && !aisles.AISLES.includes(cat)), ...loadCustomAisles(gid)])]
           : [...new Set(items.map((i) => i.category).filter(Boolean))]}
         onSave={async (patch) => {
           await call('item:edit', { groupId: gid, listId: openListId, itemId: sheet.item.id, text: patch.text, qty: patch.qty, note: patch.note, url: patch.url })
-          await call('item:assign', { groupId: gid, listId: openListId, itemId: sheet.item.id, assignee: patch.assignee })
+          if (patch.assigneesChanged) await call('item:assignMany', { groupId: gid, listId: openListId, itemId: sheet.item.id, assignees: patch.assignees })
           // Repeat first: item:setReminder accepts a past time only on an item that
           // already repeats, so turning both on in one save needs this order.
           if (patch.repeatChanged) {
@@ -3306,7 +3411,7 @@ export default function App () {
           }
           await loadItems(gid, openListId); setSheet(null)
         }}
-        onDelete={async () => { await call('item:delete', { groupId: gid, listId: openListId, itemId: sheet.item.id }); await loadItems(gid, openListId); setSheet(null) }}
+        onDelete={async () => { await call('item:delete', { groupId: gid, listId: openListId, itemId: sheet.item.id, ...(sheet.item.crewRows ? { all: true } : {}) }); await loadItems(gid, openListId); setSheet(null) }}
       />
       <QtySheet open={!!sheet && sheet.type === 'qty'}
         onCommit={async (qty) => { const t = sheet?.text; const pin = sheet?.aisle; setSheet(null); await addNow(t, pin, qty) }}
@@ -4493,8 +4598,11 @@ function Banner ({ text, onClose }) {
 // the roster forever with no way out. Removal hides them and is reversible with
 // a fresh invite; it does not revoke a device that still holds the space, which
 // is why the copy says "remove", never "block".
-function MembersSheet ({ open, onClose, members, selfPubkey, spaceName, isOwner, onRemove, removed = [], onRestore, revoke }) {
+function MembersSheet ({ open, onClose, members, selfPubkey, spaceName, isOwner, onRemove, removed = [], onRestore, revoke, crews = [], canEditCrews, onSaveCrew, onDeleteCrew }) {
+  const [editing, setEditing] = useState(null) // a group being edited, or { id: null } for a new one
+  const sectionLabel = { color: c.text.secondary, fontSize: 12, fontWeight: 500, textTransform: 'uppercase', letterSpacing: 0.6, padding: `${sp.lg}px ${sp.xs}px ${sp.xs}px` }
   return (
+    <>
     <BottomSheet open={open} onClose={onClose} title={`In ${spaceName || 'this space'}`}>
       {members.length === 0
         ? <p style={{ color: c.text.muted, fontSize: 14, textAlign: 'center', padding: `${sp.base}px 0` }}>Just you so far.</p>
@@ -4514,6 +4622,32 @@ function MembersSheet ({ open, onClose, members, selfPubkey, spaceName, isOwner,
               </div>
             )
           })}
+
+      {/* Saved groups ("the kids") for assigning a chore to several people at once
+          (GH #276). Everyone sees them; only the owner can change them, the same
+          rule as every other field on the space row. */}
+      {crews.length || canEditCrews ? (
+        <>
+          <div style={sectionLabel}>Groups</div>
+          {crews.map((g) => {
+            const people = g.members.map((k) => memberFor(members, k)).filter(Boolean)
+            const Tag = canEditCrews ? 'button' : 'div'
+            return (
+              <Tag key={g.id} {...(canEditCrews ? { onClick: () => setEditing(g) } : {})} style={{ display: 'flex', alignItems: 'center', gap: sp.md, width: '100%', padding: `${sp.md}px ${sp.xs}px`, background: 'none', border: 'none', borderTop: `1px solid ${c.divider}`, cursor: canEditCrews ? 'pointer' : 'default', color: c.text.primary, fontSize: 16, fontWeight: 300 }}>
+                <UsersThree size={24} color={c.text.secondary} weight='regular' style={{ width: 40, flexShrink: 0 }} />
+                <span style={{ flex: 1, minWidth: 0, textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{g.name}</span>
+                {people.length ? <AvatarStack keys={people.map((m) => m.pubkey)} members={members} /> : <span style={{ color: c.text.muted, fontSize: 13 }}>Nobody yet</span>}
+                {canEditCrews ? <CaretRight size={16} color={c.text.muted} weight='regular' /> : null}
+              </Tag>
+            )
+          })}
+          {canEditCrews ? (
+            <button onClick={() => setEditing({ id: null, name: '', members: [] })} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: sp.sm, width: '100%', padding: `${sp.md}px ${sp.xs}px`, background: 'none', border: 'none', borderTop: `1px solid ${c.divider}`, cursor: 'pointer', color: c.primary, fontSize: 15 }}>
+              <Plus size={18} weight='bold' /> New group
+            </button>
+          ) : null}
+        </>
+      ) : null}
 
       {/* Removed members, owner only. Restore MUST live here: an evicted pubkey stays
           evicted even if that device rejoins with a fresh invite (only the owner can
@@ -4553,6 +4687,38 @@ function MembersSheet ({ open, onClose, members, selfPubkey, spaceName, isOwner,
           </p>
         </div>
       ) : null}
+    </BottomSheet>
+    <GroupEditSheet group={editing} members={members} selfPubkey={selfPubkey} onClose={() => setEditing(null)}
+      onSave={async (g) => { await onSaveCrew?.(g); setEditing(null) }}
+      onDelete={async (g) => { await onDeleteCrew?.(g); setEditing(null) }} />
+    </>
+  )
+}
+
+// Make or change one saved group: a name and who is in it. Owner only.
+function GroupEditSheet ({ group, members, selfPubkey, onClose, onSave, onDelete }) {
+  const [name, setName] = useState('')
+  const [sel, setSel] = useState([])
+  useEffect(() => { if (group) { setName(group.name || ''); setSel(group.members || []) } }, [group])
+  const toggle = (m) => setSel((cur) => keysOf(m, cur).length ? cur.filter((k) => !keysOf(m, [k]).length) : [...cur, m.pubkey])
+  const rowStyle = { display: 'flex', alignItems: 'center', gap: sp.md, width: '100%', padding: `${sp.md}px ${sp.xs}px`, background: 'none', border: 'none', borderTop: `1px solid ${c.divider}`, cursor: 'pointer', color: c.text.primary, fontSize: 16, fontWeight: 300 }
+  // Members who have left are dropped when the group is saved.
+  const kept = sel.filter((k) => memberFor(members, k))
+  return (
+    <BottomSheet open={!!group} onClose={onClose} title={group?.id ? 'Edit group' : 'New group'} z={110}>
+      <Field value={name} onChange={setName} placeholder='Group name, like The kids' autoFocus={!group?.id} />
+      <div style={{ height: sp.md }} />
+      {members.map((m) => (
+        <button key={m.pubkey} onClick={() => toggle(m)} role='checkbox' aria-checked={keysOf(m, sel).length > 0} style={rowStyle}>
+          <Avatar name={m.displayName} avatar={m.avatar} size={32} />
+          <span style={{ flex: 1, textAlign: 'left' }}>{isMyRow(m, selfPubkey) ? m.displayName + ' (You)' : m.displayName}</span>
+          {keysOf(m, sel).length ? <Check size={18} color={c.primary} weight='bold' /> : null}
+        </button>
+      ))}
+      <div style={{ display: 'flex', gap: sp.sm, marginTop: sp.base }}>
+        {group?.id ? <Button variant='dangerOutline' style={{ flex: 1 }} onClick={() => onDelete(group)}>Delete</Button> : <Button variant='secondary' style={{ flex: 1 }} onClick={onClose}>Cancel</Button>}
+        <Button style={{ flex: 1 }} disabled={!name.trim()} onClick={() => onSave({ id: group.id, name: name.trim(), members: kept })}>Save</Button>
+      </div>
     </BottomSheet>
   )
 }
@@ -5508,10 +5674,13 @@ function ItemPhotoField ({ groupId, item, onView, onChanged }) {
   )
 }
 
-function ItemSheet ({ open, item, groupId, onViewPhoto, onPhotoChanged, kind, noun = 'aisle', builtins = aisles.AISLES, customAisles, members, selfPubkey, onClose, onSave, onDelete }) {
+function ItemSheet ({ open, item, groupId, onViewPhoto, onPhotoChanged, kind, noun = 'aisle', builtins = aisles.AISLES, customAisles, members, selfPubkey, onClose, onSave, onDelete, mates = [], crews = [], onToggleCopy }) {
   const [text, setText] = useState('')
   const [qty, setQty] = useState(1)
-  const [assignee, setAssignee] = useState(null)
+  // Everyone the item is given to (GH #276). One person is a plain assignment;
+  // two or more make one copy each (src/crews.js).
+  const [assignees, setAssignees] = useState([])
+  const [startAssignees, setStartAssignees] = useState([])
   const [note, setNote] = useState('')
   const [url, setUrl] = useState('')
   const [category, setCategory] = useState(null)
@@ -5527,7 +5696,7 @@ function ItemSheet ({ open, item, groupId, onViewPhoto, onPhotoChanged, kind, no
   const [unit, setUnit] = useState('weekly')
   const [days, setDays] = useState([1, 2, 3, 4, 5])
   const [pickWhen, setPickWhen] = useState(false)
-  useEffect(() => { if (open && item) { setText(item.text || ''); setQty(item.qty || 1); setAssignee(item.assignee || null); setNote(item.note || ''); setUrl(item.url || ''); setCategory(item.category || null); setCatTouched(false); setPicking(false); setPickingAisle(false); setRemindAt(typeof item.remindAt === 'number' ? item.remindAt : null); loadRepeat(item) } }, [open, item])
+  useEffect(() => { if (open && item) { setText(item.text || ''); setQty(item.qty || 1); { const a = mates.length > 1 ? mates.map((r) => r.assignee).filter(Boolean) : (item.assignee ? [item.assignee] : []); setAssignees(a); setStartAssignees(a) } setNote(item.note || ''); setUrl(item.url || ''); setCategory(item.category || null); setCatTouched(false); setPicking(false); setPickingAisle(false); setRemindAt(typeof item.remindAt === 'number' ? item.remindAt : null); loadRepeat(item) } }, [open, item])
   function loadRepeat (it) {
     const sched = scheduleOf(it)
     if (sched && sched.every > 1) { setMode('every'); setEvery(sched.every); setUnit(sched.kind) } else if (sched && sched.days) { setMode('days'); setDays(sched.days) } else setMode(sched ? sched.kind : '')
@@ -5567,11 +5736,23 @@ function ItemSheet ({ open, item, groupId, onViewPhoto, onPhotoChanged, kind, no
           <button onClick={() => setPicking(true)} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: sp.md, padding: '12px 14px', background: c.surface.input, border: `1px solid ${c.border}`, borderRadius: r.md, cursor: 'pointer' }}>
             <span style={{ color: c.text.secondary, fontSize: 14 }}>Assigned to</span>
             <span style={{ display: 'flex', alignItems: 'center', gap: sp.sm, color: c.text.primary, fontSize: 15 }}>
-              {assignee ? <AssigneeAvatar pubkey={assignee} members={members} size={22} /> : null}
-              {memberLabel(members, assignee, selfPubkey)}
+              {assignees.length ? <AvatarStack keys={assignees} members={members} size={22} /> : null}
+              {assignees.length > 1 ? `${assignees.length} people` : memberLabel(members, assignees[0] || null, selfPubkey)}
               <CaretRight size={16} color={c.text.muted} weight='regular' />
             </span>
           </button>
+          {/* Each person's own tick on a chore given to several people. */}
+          {mates.length > 1 ? (
+            <div style={{ display: 'flex', flexDirection: 'column', background: c.surface.input, border: `1px solid ${c.border}`, borderRadius: r.md, padding: `0 ${sp.md}px` }}>
+              {[...mates].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)).map((row, i) => (
+                <div key={row.id} style={{ display: 'flex', alignItems: 'center', gap: sp.md, padding: `${sp.sm}px 0`, borderTop: i ? `1px solid ${c.divider}` : 'none' }}>
+                  <AssigneeAvatar pubkey={row.assignee} members={members} size={26} />
+                  <span style={{ flex: 1, minWidth: 0, color: row.checked ? c.text.muted : c.text.primary, fontSize: 15, fontWeight: 300, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{memberLabel(members, row.assignee, selfPubkey)}</span>
+                  <button onClick={() => onToggleCopy?.(row)} data-haptic={row.checked ? 'light' : 'success'} aria-label={row.checked ? 'mark not done' : 'mark done'} style={{ width: 26, height: 26, flexShrink: 0, borderRadius: '50%', border: `2px solid ${row.checked ? c.primary : c.text.muted}`, background: row.checked ? c.primary : 'transparent', color: c.text.onPrimary, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0 }}>{row.checked ? <Check size={15} weight='bold' /> : null}</button>
+                </div>
+              ))}
+            </div>
+          ) : null}
           <button onClick={() => setPickingAisle(true)} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: sp.md, padding: '12px 14px', background: c.surface.input, border: `1px solid ${c.border}`, borderRadius: r.md, cursor: 'pointer' }}>
             <span style={{ color: c.text.secondary, fontSize: 14 }}>{nounLabel}</span>
             <span style={{ display: 'flex', alignItems: 'center', gap: sp.sm, color: c.text.primary, fontSize: 15 }}>
@@ -5645,13 +5826,13 @@ function ItemSheet ({ open, item, groupId, onViewPhoto, onPhotoChanged, kind, no
               style={{ flex: 1, minWidth: 0, padding: '12px 14px', background: c.surface.input, color: c.text.primary, border: `1px solid ${c.border}`, borderRadius: r.md, fontSize: 15, fontWeight: 300, fontFamily: FONT, outline: 'none' }} />
             {url.trim() ? <button onClick={() => openUrl(url.trim().match(/^https?:\/\//i) ? url.trim() : 'https://' + url.trim())} aria-label='Open link' style={{ width: 46, flexShrink: 0, borderRadius: r.md, border: `1px solid ${c.border}`, background: c.surface.input, color: c.accent, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><LinkIcon /></button> : null}
           </div>
-          <Button onClick={() => onSave({ text: text.trim(), qty, assignee, note: note.trim(), url: url.trim(), category, catTouched, remindAt, repeat, every: repeatPatch.every, days: repeatPatch.days, repeatChanged: !(sameSchedule || (!draftSched && !savedSched)) })}>Save</Button>
+          <Button onClick={() => onSave({ text: text.trim(), qty, assignees, assigneesChanged: [...assignees].sort().join() !== [...startAssignees].sort().join(), note: note.trim(), url: url.trim(), category, catTouched, remindAt, repeat, every: repeatPatch.every, days: repeatPatch.days, repeatChanged: !(sameSchedule || (!draftSched && !savedSched)) })}>Save</Button>
           <Button variant='danger' onClick={onDelete}>Delete item</Button>
         </div>
       </BottomSheet>
       <WhenSheet open={pickWhen} value={shownAt} onClose={() => setPickWhen(false)}
         onPick={(ms) => setRemindAt(ms)} onClear={() => setRemindAt(null)} />
-      <AssigneePickerSheet open={picking} onClose={() => setPicking(false)} members={members} selfPubkey={selfPubkey} current={assignee} onPick={(pk) => setAssignee(pk)} />
+      <MultiAssigneePickerSheet open={picking} onClose={() => setPicking(false)} members={members} selfPubkey={selfPubkey} current={assignees} crews={crews} onDone={setAssignees} />
       <AislePickerSheet open={pickingAisle} onClose={() => setPickingAisle(false)} noun={noun} builtins={builtins} current={category} custom={customAisles} onPick={(a) => { setCategory(a); setCatTouched(true) }} />
     </>
   )

@@ -6,6 +6,7 @@
 
 import { SCREENSHOT_SCENE, screenshotCall, installScreenshotEnv } from './screenshot-fixtures.js'
 import aisles from '../aisles.js'
+import { planCrew, copyFor, savedCrews, withCrew, withoutCrew } from '../crews.js'
 
 const inShell = typeof window !== 'undefined' && !!window.ReactNativeWebView
 
@@ -161,7 +162,24 @@ const mockMethods = {
     return { ok: true }
   },
   'item:assign': async ({ groupId, listId, itemId, assignee }) => { mockGroup(groupId).items.get(itemId).assignee = assignee || null; return { ok: true } },
-  'item:delete': async ({ groupId, listId, itemId }) => { mockGroup(groupId).items.get(itemId).deleted = true; return { ok: true } },
+  'item:assignMany': async ({ groupId, itemId, assignees }) => {
+    const g = mockGroup(groupId); const it = g.items.get(itemId)
+    const mates = [...g.items.values()].filter((r) => !r.deleted && (r.id === it.id || (it.crew && r.crew === it.crew)))
+    const plan = planCrew(mates, assignees || [], rid())
+    for (const r of [...plan.keep, ...plan.reassign.map((x) => x.row)]) if (plan.crew) r.crew = plan.crew
+    for (const { row, assignee } of plan.reassign) row.assignee = assignee
+    for (const a of plan.create) { const id = rid(); g.items.set(id, copyFor(it, { id, assignee: a, crew: plan.crew, createdBy: 'me', now: Date.now() })) }
+    for (const r of plan.remove) r.deleted = true
+    return { ok: true, crew: plan.crew }
+  },
+  'crew:list': async ({ groupId }) => { const g = mockGroup(groupId); return { crews: savedCrews({ crews: g.crews || {} }), canEdit: true } },
+  'crew:save': async ({ groupId, crewId, name, members }) => { const g = mockGroup(groupId); const id = crewId || rid(); g.crews = withCrew({ crews: g.crews || {} }, { id, name, members, now: Date.now() }); return { crewId: id } },
+  'crew:delete': async ({ groupId, crewId }) => { const g = mockGroup(groupId); g.crews = withoutCrew({ crews: g.crews || {} }, crewId); return { ok: true } },
+  'item:delete': async ({ groupId, listId, itemId, all }) => {
+    const g = mockGroup(groupId); const it = g.items.get(itemId); it.deleted = true
+    if (all && it.crew) for (const r of g.items.values()) if (r.crew === it.crew) r.deleted = true
+    return { ok: true }
+  },
   'item:getAll': async ({ groupId, listId }) => [...mockGroup(groupId).items.values()].filter(i => i.listId === listId && !i.deleted),
   // Mirrors the worklet's ai:* methods using the same offline classifier, so the
   // browser preview groups a grocery list by aisle without a phone.
