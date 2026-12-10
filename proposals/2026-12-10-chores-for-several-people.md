@@ -1,6 +1,6 @@
 # 2026-12-10 - One chore for several people
 
-**Status:** DRAFT, waiting for Tim. Asked for in issue #276.
+**Status:** APPROVED by Tim 2026-12-10, with saved groups now and the assignee seeing only their own copy. Asked for in issue #276.
 
 **Goal**
 
@@ -11,7 +11,7 @@ to assign to.
 
 **Tier**
 
-T2. One optional field on the `item:` row plus UI. No new namespace, no wire
+T2. One optional field on the `item:` row, one on the `space` row, plus UI. No new namespace, no wire
 framing, no pairing, no migration. Same argument as
 proposals/2026-10-31-more-repeat-schedules.md: `rowApplyDecision` checks only
 pubkey / updatedAt / sig / namespace, rows are stored as written, and every write
@@ -70,15 +70,29 @@ copy, and the new build shows the result. A text edit on an old build changes on
 copy only; the new build groups by `crew`, so the row still holds together, and the
 detail sheet shows the differing text per person.
 
-## Groups ("the kids")
+## Saved groups ("the kids")
 
-Option A, in this proposal: an "Everyone" choice at the top of the picker that
-picks every current member except me. No storage.
+Stored on the `space` row, which every member reads and only the owner can change
+(applyListOp already enforces that, so no new trust rule):
 
-Option B, later and separate: named groups saved for the space. That needs a place
-every member can read. The `space` row is owner-only and a new namespace is the T3
-problem above, so it would most likely live in a field on the `space` row, editable
-by the owner only. Left out unless Tim wants it now.
+```
+space.crews?: { [crewId]: { name: 'The kids', members: [deviceKey, ...], updatedAt } }
+```
+
+`members` are device keys, the same keys `assignee` holds, resolved per person by
+the picker as today. Old builds store the `space` row as written and ignore the
+field.
+
+- **Picker.** Saved groups show above the people. Tapping one ticks all its members;
+  the owner can still untick someone for this chore. Picking a group is a shortcut:
+  the chore stores people, not the group, so changing the group later does not add
+  or remove copies on chores that already exist.
+- **Managing groups.** In the space's settings, the owner can add, rename and delete
+  groups and pick their members. Other members see the groups in the picker but
+  cannot change them. A member who leaves or is removed drops out of every group
+  when the owner next edits it, and is hidden from the picker straight away.
+- **Who sees what.** The assignee sees only their own copy, with no count of how the
+  others are doing. Everyone else sees the single row with "1 of 3 done".
 
 ## Tests
 
@@ -88,11 +102,12 @@ by the owner only. Left out unless Tim wants it now.
   deletes the right copy; edits fan out and ticks do not; delete removes all copies.
 - Old-build check: a row with `crew` round-trips through the current apply rules
   unchanged.
+- listWire: a `space` row with `crews` from a non-owner is rejected; from the owner
+  it is stored.
 - UI on the emulator: crew row, "1 of 3 done", detail sheet ticks, kid's view shows
-  only their copy.
+  only their copy, group picker, group editing as owner and read-only as member.
 
-## Open questions for Tim
+## Answers from Tim (2026-12-10)
 
-1. Groups: "Everyone" now and named groups later (A), or named groups now (B)?
-2. Should the assignee also see the others' progress ("2 of 3 done"), or only their
-   own copy?
+1. Saved groups now, owner-only.
+2. The assignee sees only their own copy.
