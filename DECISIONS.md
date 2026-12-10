@@ -2,6 +2,17 @@
 
 Append-only, newest on top. See Constitution §4.
 
+## 2026-12-10 - One chore for several people as linked copies
+Tier: T2. Proposal: proposals/2026-12-10-chores-for-several-people.md (approved by
+Tim 2026-12-10). Issue #276.
+Context: a parent wants "Pack lunch" given to every child, each of whom must do it.
+Decision: one ordinary item per person joined by an optional `crew` id, so each
+person's tick is its own row and cannot be lost to last-writer-wins. Edits fan out
+to every copy; ticks never do; delete fans out only from the shared row. Saved
+groups ("the kids") live on the owner-only `space` row as `crews`; picking one only
+ticks its members. The assignee sees only their own copy; everyone else sees one
+row with "N of M done". No new namespace, so old builds see separate items.
+
 ## 2026-11-29 - Take device-link 0.2.0; republish the profile only, never spaces
 Tier: T3 in the library (peerloom-device-link DECISIONS 2026-11-29, PR #19),
 consumed here with Tim's approval 2026-11-29.

@@ -337,7 +337,7 @@ async function readPhoto (ctx, groupId, p, sz, at) {
   return null
 }
 
-function photoMethods ({ viewFor, readRow, putRow }) {
+function photoMethods ({ viewFor, readRow, putRow, crewSiblings = async () => [] }) {
   return {
     // Set, replace or remove (photo: null) the photo on an item. `photo` and
     // `thumb` are data URLs, already compressed by the UI (1600 px q0.85 and
@@ -352,10 +352,18 @@ function photoMethods ({ viewFor, readRow, putRow }) {
       if (photo === null) {
         const { photo: _old, ...rest } = existing // eslint-disable-line no-unused-vars
         await putRow(ctx, groupId, itemKey(listId, itemId), rest)
+        // Every copy of a chore given to several people shows the same photo.
+        for (const mate of await crewSiblings(base, listId, existing)) {
+          const { photo: _m, ...m } = mate // eslint-disable-line no-unused-vars
+          await putRow(ctx, groupId, itemKey(listId, mate.id), m)
+        }
         return { ok: true, photo: null }
       }
       const value = await storePhoto(ctx, groupId, itemRef(groupId, listId, itemId), { photo, thumb, w, h })
       await putRow(ctx, groupId, itemKey(listId, itemId), { ...existing, photo: value })
+      for (const mate of await crewSiblings(base, listId, existing)) {
+        await putRow(ctx, groupId, itemKey(listId, mate.id), { ...mate, photo: value })
+      }
       return { ok: true, photo: value }
     },
 
