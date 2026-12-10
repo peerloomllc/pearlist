@@ -231,3 +231,23 @@ test('a space row with crews from someone who is not the owner is refused', asyn
   // The gate that protects `evicted` protects `crews` too: one owner-only row.
   assert.match(src, /let allowed = v\.pubkey === existing\.owner/)
 })
+
+test('list cards and the daily count show a shared chore once', async () => {
+  const { engine, call } = driver()
+  await call('init', {})
+  const { pubkey: me } = await call('identity:get', {})
+  const { groupId } = await call('group:create', { name: 'H' })
+  const { listId } = await call('list:create', { groupId, name: 'Chores', kind: 'chore' })
+  const { itemId } = await call('item:add', { groupId, listId, text: 'Pack lunch' })
+  await call('item:assignMany', { groupId, listId, itemId, assignees: [me, B] })
+  const other = (await call('item:getAll', { groupId, listId })).find((i) => i.assignee === B)
+  await call('item:toggle', { groupId, listId, itemId: other.id, checked: true })
+  // I am on it, so the card shows my copy only: one open line, nothing checked.
+  const p = (await call('list:previews', { groupId }))[listId]
+  assert.deepEqual(p.lines, [{ text: 'Pack lunch', checked: false }])
+  assert.equal(p.open, 1)
+  assert.equal(p.total, 1)
+  const sum = await call('list:openSummary', {})
+  assert.equal(sum.total, 1)
+  await engine.close()
+})

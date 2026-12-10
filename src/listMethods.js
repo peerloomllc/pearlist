@@ -22,7 +22,7 @@ const { getDeviceLink, DEVICE_LINK_ENABLED, parsePairLink, buildPairLink, provis
 const { decideProfileMirror, shouldFetchAvatar } = require('./profileSync')
 const { photoMethods, prefetchRows, notePhotos } = require('./photos')
 const seeders = require('./seeders')
-const { crewOf, crewMates, planCrew, copyFor, savedCrews, withCrew, withoutCrew } = require('./crews')
+const { crewOf, crewMates, planCrew, copyFor, collapseCrews, savedCrews, withCrew, withoutCrew } = require('./crews')
 
 // Offline keyword aisle classifier for the worklet-side ai:categorize methods.
 // `classifyItem` is the single seam a smarter classifier would swap into; the RN
@@ -2201,9 +2201,12 @@ const methods = {
       byList.get(it.listId).push(it)
     }
     const out = {}
+    // A chore given to several people is one line on the card, the same as in the
+    // list (src/crews.js): my own copy if I am on it, else one row for everyone.
+    const mine = await myDeviceKeys({ view: base.view, groupId, selfKey: pubkeyHex(ctx) })
     for await (const { value: l } of base.view.createReadStream(LIST_RANGE)) {
       if (!l || l.deleted) continue
-      const rows = byList.get(l.id) || []
+      const rows = collapseCrews(byList.get(l.id) || [], mine)
       const ordered = l.kind === 'note'
         ? sortNoteRows(rows)
         : rows.slice().sort((a, b) => (a.checked === b.checked ? (a.createdAt || 0) - (b.createdAt || 0) : a.checked ? 1 : -1))
@@ -2280,13 +2283,16 @@ const methods = {
         for await (const { value } of base.view.createReadStream(LIST_RANGE)) {
           if (isDigestCountable(value)) rows.push(value)
         }
+        const mine = await myDeviceKeys({ view: base.view, groupId, selfKey: pubkeyHex(ctx) })
         for (const list of rows) {
-          let open = 0
+          const items = []
           for await (const { value: it } of base.view.createReadStream(itemRange(list.id))) {
             // effectiveChecked: a weekly chore already done this week is not open
             // work and must not inflate the nudge.
-            if (it && !it.deleted && !effectiveChecked(it, now)) open++
+            if (it && !it.deleted) items.push({ ...it, checked: effectiveChecked(it, now) })
           }
+          // One chore for several people counts once, as it shows in the list.
+          const open = collapseCrews(items, mine).filter((it) => !it.checked).length
           if (open > 0) {
             lists.push({ groupId, listId: list.id, name: String(list.name || ''), kind: list.kind || 'list', open })
             total += open
