@@ -2,7 +2,7 @@
   "expo": {
     "name": "PearList",
     "slug": "pearlist",
-    "version": "1.1.21",
+    "version": "1.1.22",
     "newArchEnabled": true,
     "orientation": "portrait",
     "scheme": [
@@ -31,7 +31,7 @@
     },
     "android": {
       "package": "com.pearlist",
-      "versionCode": 1001021,
+      "versionCode": 1001022,
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#0d0d0d"
