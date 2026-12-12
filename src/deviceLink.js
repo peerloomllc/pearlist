@@ -514,6 +514,7 @@ function getDeviceLink (ctx) {
     if (closed) { try { await dl.stop() } catch {} throw new Error('the engine closed') }
     return dl
   })()
+  p.catch(() => { if (_dlPromise === p) _dlPromise = null })
   // A phone that was already linked opens its base in start().
   scheduleProfileRepublish(ctx)
   // Stop device-link before the engine closes the store it shares. Left

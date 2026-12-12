@@ -62,19 +62,23 @@ function traceCollapse (summary) {
 // NEVER THROWS. Every caller is handling a row written by another device, and a
 // member whose proof is broken must stay visible as their own row rather than
 // taking down the whole list.
-async function identityRootOf (proofHex) {
+async function identityRootOf (proofHex, expectedDevicePubkey) {
   if (typeof proofHex !== 'string' || !proofHex) return null
-  if (_cache.has(proofHex)) return _cache.get(proofHex)
-
-  const info = await verifyDeviceProof(proofHex)
-  const root = info ? info.identityPublicKey : null
-
-  // Crude bound rather than an LRU: this only grows with distinct devices seen,
-  // which is a handful, and an unbounded map in a long-lived worklet is a leak
-  // waiting to be found the hard way.
-  if (_cache.size >= CACHE_MAX) _cache.clear()
-  _cache.set(proofHex, root)
-  return root
+  let entry
+  if (_cache.has(proofHex)) {
+    entry = _cache.get(proofHex)
+  } else {
+    const info = await verifyDeviceProof(proofHex)
+    entry = info ? { root: info.identityPublicKey, device: info.devicePublicKey } : null
+    // Crude bound rather than an LRU: this only grows with distinct devices seen,
+    // which is a handful, and an unbounded map in a long-lived worklet is a leak
+    // waiting to be found the hard way.
+    if (_cache.size >= CACHE_MAX) _cache.clear()
+    _cache.set(proofHex, entry)
+  }
+  if (!entry) return null
+  if (expectedDevicePubkey !== undefined && entry.device !== expectedDevicePubkey) return null
+  return entry.root
 }
 
 // Collapse member rows belonging to the same person into one.
@@ -99,7 +103,7 @@ async function collapseMembers (members) {
   const seenRoots = []
 
   for (const m of rows) {
-    const root = await identityRootOf(m && m.identityProof)
+    const root = await identityRootOf(m && m.identityProof, m && m.pubkey)
     seenRoots.push({
       pk: (m && typeof m.pubkey === 'string') ? m.pubkey.slice(0, 8) : null,
       proof: !!(m && m.identityProof),
@@ -151,14 +155,14 @@ async function sameIdentityKeys (members, selfKey) {
   const rows = Array.isArray(members) ? members : []
 
   const mine = rows.find((m) => m && m.pubkey === selfKey)
-  const myRoot = await identityRootOf(mine && mine.identityProof)
+  const myRoot = await identityRootOf(mine && mine.identityProof, mine && mine.pubkey)
   // No proof of our own means no claim about anyone else. Falling back to "match
   // everything unproven" would route a housemate's assignments to us.
   if (!myRoot) return keys
 
   for (const m of rows) {
     if (!m || !m.pubkey || m.pubkey === selfKey) continue
-    if (await identityRootOf(m.identityProof) === myRoot) keys.add(m.pubkey)
+    if (await identityRootOf(m.identityProof, m.pubkey) === myRoot) keys.add(m.pubkey)
   }
   return keys
 }

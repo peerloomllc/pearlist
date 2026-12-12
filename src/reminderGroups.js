@@ -16,7 +16,7 @@
 // chore that came due this morning still reads as Today. A repeating item already
 // ticked off for this round is filed by its next due time.
 
-const { nextOccurrence } = require('./repeatTime')
+const { nextOccurrence, scheduleOf } = require('./repeatTime')
 
 const GROUPS = ['Today', 'This week', 'This month', 'Later', 'No reminder']
 
@@ -29,9 +29,10 @@ function startOfDay (t, plusDays = 0) {
 function dueAt (item, now) {
   const at = item && item.remindAt
   if (typeof at !== 'number' || !Number.isFinite(at)) return null
-  if (!item.repeat) return at
+  const sched = scheduleOf(item)
+  if (!sched) return at
   if (item.checked && typeof item.nextDueAt === 'number') return item.nextDueAt
-  return nextOccurrence(at, item.repeat, startOfDay(now) - 1) ?? at
+  return nextOccurrence(at, sched, startOfDay(now) - 1) ?? at
 }
 
 function groupOf (item, now) {
