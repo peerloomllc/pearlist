@@ -64,29 +64,38 @@ Notifications.setNotificationHandler({
 const REMINDER_CHANNEL = 'reminders'
 const NOTIF_KEY = 'pearlist:notifications'
 let _notifEnabled = false
+let _notifSetExplicitly = false
+let _notifLoadPromise: Promise<boolean> | null = null
 async function loadNotifEnabled () {
-  let stored: string | null = null
-  try { stored = await AsyncStorage.getItem(NOTIF_KEY) } catch { stored = null }
-  if (stored === null) {
-    // On by default: on first run request the OS permission and enable if
-    // granted. Persist the result so a later explicit toggle-off is honored and
-    // we never re-prompt on our own.
+  if (_notifLoadPromise) return _notifLoadPromise
+  _notifLoadPromise = (async () => {
+    let stored: string | null = null
+    try { stored = await AsyncStorage.getItem(NOTIF_KEY) } catch { stored = null }
+    if (_notifSetExplicitly) return _notifEnabled
+    if (stored === null) {
+      // On by default: on first run request the OS permission and enable if
+      // granted. Persist the result so a later explicit toggle-off is honored and
+      // we never re-prompt on our own.
+      try {
+        await ensureNotifPermission()
+        const granted = (await Notifications.getPermissionsAsync()).status === 'granted'
+        if (_notifSetExplicitly) return _notifEnabled
+        _notifEnabled = granted
+        await AsyncStorage.setItem(NOTIF_KEY, _notifEnabled ? '1' : '0')
+      } catch { if (!_notifSetExplicitly) _notifEnabled = false }
+    } else {
+      _notifEnabled = stored === '1'
+    }
+    // The single most useful line when "reminders do not work": everything else in
+    // the feature is gated on this, and a stored '0' from some long-past first run
+    // is invisible and never re-prompts.
     try {
-      await ensureNotifPermission()
-      _notifEnabled = (await Notifications.getPermissionsAsync()).status === 'granted'
-      await AsyncStorage.setItem(NOTIF_KEY, _notifEnabled ? '1' : '0')
-    } catch { _notifEnabled = false }
-  } else {
-    _notifEnabled = stored === '1'
-  }
-  // The single most useful line when "reminders do not work": everything else in
-  // the feature is gated on this, and a stored '0' from some long-past first run
-  // is invisible and never re-prompts.
-  try {
-    const os = (await Notifications.getPermissionsAsync()).status
-    remindLog(`notifications enabled=${_notifEnabled} (stored=${stored ?? 'unset'}, OS=${os})`)
-  } catch {}
-  return _notifEnabled
+      const os = (await Notifications.getPermissionsAsync()).status
+      remindLog(`notifications enabled=${_notifEnabled} (stored=${stored ?? 'unset'}, OS=${os})`)
+    } catch {}
+    return _notifEnabled
+  })()
+  return _notifLoadPromise
 }
 async function ensureNotifPermission () {
   if (Platform.OS === 'android') {
@@ -207,16 +216,19 @@ async function refreshDailyReminder () {
       remindLog(`daily off (enabled=${pref.enabled} notifEnabled=${_notifEnabled})`)
       return
     }
-    if (!_workletStarted) { remindLog('daily skipped: worklet not started'); return }
+    if (!_workletReady) { remindLog('daily skipped: worklet not ready'); return }
     // callRaw never rejects and never times out, so a wedged worklet would hang
     // here forever - and shell:reminder:set awaits this before replying, which
     // would freeze the Settings toggle. Bound it and keep the existing schedule.
-    const TIMED_OUT = Symbol('timeout')
-    const wm: any = await Promise.race([
-      callRaw('list:openSummary', {}),
-      new Promise((res) => setTimeout(() => res(TIMED_OUT), 5000)),
-    ])
-    if (wm === TIMED_OUT) return
+    const wm: any = await callRawWithTimeout('list:openSummary', {}, 5000)
+    if (wm === CALL_TIMED_OUT) return
+    // Re-check after the async worklet read so turning notifications or the daily
+    // reminder off mid-flight cannot be undone by a stale refresh.
+    const latestPref = await loadReminderPref()
+    if (!latestPref.enabled || !_notifEnabled) {
+      await Notifications.cancelScheduledNotificationAsync(REMINDER_ID).catch(() => {})
+      return
+    }
     const digest = wm?.result?.digest
     // A null digest means nothing is open. Cancel rather than schedule a daily
     // "you have nothing to do", which is pure noise. The next launch, foreground
@@ -259,7 +271,7 @@ const REMINDER_PREFIX = 'item:' // an identifier we own; anything else is left a
 
 async function refreshItemReminders () {
   try {
-    if (!_workletStarted) { remindLog('items skipped: worklet not started'); return }
+    if (!_workletReady) { remindLog('items skipped: worklet not ready'); return }
     const scheduled = await Notifications.getAllScheduledNotificationsAsync().catch(() => null)
     if (!scheduled) { remindLog('items skipped: could not read the OS schedule'); return }
     const have = new Map<string, any>()
@@ -275,14 +287,14 @@ async function refreshItemReminders () {
       return
     }
 
-    const TIMED_OUT = Symbol('timeout')
-    const wm: any = await Promise.race([
-      callRaw('reminder:pending', {}),
-      new Promise((res) => setTimeout(() => res(TIMED_OUT), 5000)),
-    ])
+    const wm: any = await callRawWithTimeout('reminder:pending', {}, 5000)
     // Could not read: leave what is scheduled alone rather than cancelling
     // everything on a slow worklet.
-    if (wm === TIMED_OUT || !wm?.result) return
+    if (wm === CALL_TIMED_OUT || !wm?.result) return
+    if (!_notifEnabled) {
+      for (const id of have.keys()) await Notifications.cancelScheduledNotificationAsync(id).catch(() => {})
+      return
+    }
     const want: any[] = Array.isArray(wm.result.reminders) ? wm.result.reminders : []
     const dropped = Number(wm.result.dropped) || 0
     // Never silent about a cap: iOS drops past 64 pending notifications, so say
@@ -422,17 +434,19 @@ async function storeMnemonic (mnemonic: string) {
 
 // --- worklet + IPC (module-scoped so it survives remounts) -----------------
 let _worklet: any = null
-let _workletStarted = false
 // WHY THE BOOT FAILURE IS KEPT, not just logged. If the worklet never comes up,
 // callRaw neither rejects nor times out, so every UI call sits in _pending
 // forever and the UI stays on its loading spinner with nothing to say. Holding
 // the reason here lets onMessage answer those calls with it instead, which is
 // the difference between "PearList does not open" and a report with a cause in
 // it. Reported on GrapheneOS against 1.0.9, 2026-09-10.
+let _workletReady = false
+let _workletStartPromise: Promise<void> | null = null
 let _workletError: string | null = null
 let _webViewRef: { current: any } | null = null
 const _pending = new Map<number, (msg: any) => void>()
 let _nextId = 1
+const CALL_TIMED_OUT = Symbol('call-timeout')
 
 function sendToWorklet (msg: object) {
   _worklet?.IPC.write(b4a.from(JSON.stringify(msg) + '\n'))
@@ -441,6 +455,25 @@ function callRaw (method: string, args: any = {}): Promise<any> {
   return new Promise((resolve) => {
     const id = _nextId++
     _pending.set(id, (msg) => resolve(msg))
+    sendToWorklet({ id, method, args })
+  })
+}
+function callRawWithTimeout (method: string, args: any, timeoutMs: number): Promise<any> {
+  return new Promise((resolve) => {
+    const id = _nextId++
+    let settled = false
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      _pending.delete(id)
+      resolve(CALL_TIMED_OUT)
+    }, timeoutMs)
+    _pending.set(id, (msg) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(msg)
+    })
     sendToWorklet({ id, method, args })
   })
 }
@@ -486,102 +519,107 @@ function writePairTrace (lines?: string[]) {
 }
 
 async function startWorklet () {
-  if (_workletStarted) return
-  _workletStarted = true
-  const asset = Asset.fromModule(
-    Platform.OS === 'ios' ? require('../assets/bare-ios.bundle') : require('../assets/bare-universal.bundle')
-  )
-  await asset.downloadAsync()
-  const bundle = await FileSystem.readAsStringAsync(asset.localUri!, { encoding: FileSystem.EncodingType.Base64 })
+  if (_workletReady) return
+  if (_workletStartPromise) return _workletStartPromise
+  _workletStartPromise = (async () => {
+    let nextWorklet: Worklet | null = null
+    try {
+      const asset = Asset.fromModule(
+        Platform.OS === 'ios' ? require('../assets/bare-ios.bundle') : require('../assets/bare-universal.bundle')
+      )
+      await asset.downloadAsync()
+      const bundle = await FileSystem.readAsStringAsync(asset.localUri!, { encoding: FileSystem.EncodingType.Base64 })
 
-  _worklet = new Worklet()
-  await _worklet.start('/app.bundle', b4a.from(bundle, 'base64'))
+      nextWorklet = new Worklet()
+      _worklet = nextWorklet
+      await nextWorklet.start('/app.bundle', b4a.from(bundle, 'base64'))
 
-  let buffer = ''
-  _worklet.IPC.on('data', (chunk: any) => {
-    buffer += b4a.toString(chunk)
-    let nl
-    while ((nl = buffer.indexOf('\n')) !== -1) {
-      const line = buffer.slice(0, nl)
-      buffer = buffer.slice(nl + 1)
-      if (!line) continue
+      // Frame newline-delimited JSON on raw bytes BEFORE UTF-8 decoding so a
+      // multi-byte character (emoji / non-ASCII) straddling a chunk boundary is
+      // never corrupted into U+FFFD.
+      let bufBytes: Uint8Array = b4a.alloc(0)
+      nextWorklet.IPC.on('data', (chunk: any) => {
+        const piece = typeof chunk === 'string' ? b4a.from(chunk, 'utf8') : b4a.from(chunk)
+        bufBytes = bufBytes.byteLength ? b4a.concat([bufBytes, piece]) : piece
+        let nl
+        while ((nl = b4a.indexOf(bufBytes, 0x0a)) !== -1) {
+          const lineBytes = bufBytes.subarray(0, nl)
+          bufBytes = bufBytes.subarray(nl + 1)
+          if (!lineBytes.byteLength) continue
+          const line = b4a.toString(lineBytes, 'utf8')
+          try {
+            const msg = JSON.parse(line)
+            if (msg.id != null && _pending.has(msg.id)) { _pending.get(msg.id)!(msg); _pending.delete(msg.id) }
+            else if (msg.event === 'pair:trace') writePairTrace(msg.data?.lines)
+            // device-link minted a fresh phrase. This event is the ONLY way it leaves
+            // the worklet, and the keystore is the only place it comes to rest.
+            else if (msg.event === 'deviceLink:mnemonic') {
+              if (typeof msg.data?.mnemonic === 'string') storeMnemonic(msg.data.mnemonic)
+            }
+            else if (msg.event === 'notify:assigned') {
+              const isList = msg.data?.kind === 'list'
+              const text = msg.data?.text ?? (isList ? 'a list' : 'an item')
+              fireNotify('assignment',
+                isList ? 'List assigned to you' : 'Assigned to you',
+                isList ? `You were assigned the list "${text}"` : `You were assigned "${text}"`,
+                { groupId: msg.data?.groupId, listId: msg.data?.listId }) // tap -> open the list
+              emitEvent('notify:assigned', msg.data) // WebView shows an in-app banner too
+            }
+            else if (msg.event === 'notify:joined') {
+              fireNotify('membership', 'Someone joined', `${msg.data?.name ?? 'Someone'} joined a space`,
+                { groupId: msg.data?.groupId }) // tap -> open the space
+              // join already surfaces in-app via the roster diff; no WebView forward
+            }
+            else if (msg.event === 'notify:completed') {
+              const allDone = !!msg.data?.allDone
+              const listLabel = msg.data?.kind === 'chore' ? 'Chore list' : 'List'
+              const listName = msg.data?.listName ?? 'a list'
+              fireNotify('completion',
+                allDone ? 'All done' : 'Item completed',
+                allDone
+                  ? `${listLabel} "${listName}" is all done`
+                  : `"${msg.data?.item ?? 'an item'}" was completed in "${listName}"`,
+                { groupId: msg.data?.groupId, listId: msg.data?.listId }) // tap -> open the list
+              emitEvent('notify:completed', msg.data) // WebView shows an in-app banner too
+            }
+            else if (msg.event) emitEvent(msg.event, msg.data)
+          } catch {}
+        }
+      })
+
+      // Corestore lives under the app's document directory (file:// stripped).
+      const dataDir = FileSystem.documentDirectory!.replace(/^file:\/\//, '').replace(/\/$/, '')
+      // BOUNDED. callRawWithTimeout cleans up _pending on timeout so a wedged
+      // worklet never hangs boot on a black screen or leaks pending entries.
+      const res = await callRawWithTimeout('init', { dataDir }, WORKLET_INIT_TIMEOUT_MS)
+      if (res === CALL_TIMED_OUT) throw new Error(`worklet init did not reply within ${WORKLET_INIT_TIMEOUT_MS}ms`)
+      if (res && typeof res === 'object' && (res as any).error != null) {
+        throw new Error(`worklet init failed: ${(res as any).error}`)
+      }
+
+      // Hand the worklet whatever the keystore holds, before anything can touch
+      // device-link. Bounded so a stalled worklet cannot hang boot.
       try {
-        const msg = JSON.parse(line)
-        if (msg.id != null && _pending.has(msg.id)) { _pending.get(msg.id)!(msg); _pending.delete(msg.id) }
-        else if (msg.event === 'pair:trace') writePairTrace(msg.data?.lines)
-        // device-link minted a fresh phrase. This event is the ONLY way it leaves
-        // the worklet, and the keystore is the only place it comes to rest.
-        else if (msg.event === 'deviceLink:mnemonic') {
-          if (typeof msg.data?.mnemonic === 'string') storeMnemonic(msg.data.mnemonic)
-        }
-        else if (msg.event === 'notify:assigned') {
-          const isList = msg.data?.kind === 'list'
-          const text = msg.data?.text ?? (isList ? 'a list' : 'an item')
-          fireNotify('assignment',
-            isList ? 'List assigned to you' : 'Assigned to you',
-            isList ? `You were assigned the list "${text}"` : `You were assigned "${text}"`,
-            { groupId: msg.data?.groupId, listId: msg.data?.listId }) // tap -> open the list
-          emitEvent('notify:assigned', msg.data) // WebView shows an in-app banner too
-        }
-        else if (msg.event === 'notify:joined') {
-          fireNotify('membership', 'Someone joined', `${msg.data?.name ?? 'Someone'} joined a space`,
-            { groupId: msg.data?.groupId }) // tap -> open the space
-          // join already surfaces in-app via the roster diff; no WebView forward
-        }
-        else if (msg.event === 'notify:completed') {
-          const allDone = !!msg.data?.allDone
-          const listLabel = msg.data?.kind === 'chore' ? 'Chore list' : 'List'
-          const listName = msg.data?.listName ?? 'a list'
-          fireNotify('completion',
-            allDone ? 'All done' : 'Item completed',
-            allDone
-              ? `${listLabel} "${listName}" is all done`
-              : `"${msg.data?.item ?? 'an item'}" was completed in "${listName}"`,
-            { groupId: msg.data?.groupId, listId: msg.data?.listId }) // tap -> open the list
-          emitEvent('notify:completed', msg.data) // WebView shows an in-app banner too
-        }
-        else if (msg.event) emitEvent(msg.event, msg.data)
-      } catch {}
+        const stored = await loadStoredMnemonic()
+        const prov = await callRawWithTimeout('device:provisionMnemonic', { mnemonic: stored.mnemonic, storeReadable: stored.readable }, 5000)
+        if (prov === CALL_TIMED_OUT) bootLog('mnemonic provision timed out')
+        else if (prov && typeof prov === 'object' && (prov as any).error != null) bootLog('mnemonic not provisioned: ' + (prov as any).error)
+      } catch (e: any) {
+        bootLog('mnemonic not provisioned: ' + (e?.message ?? String(e)))
+      }
+
+      _workletReady = true
+      _workletError = null
+    } catch (e) {
+      _workletReady = false
+      if (nextWorklet) { try { (nextWorklet as any).terminate?.() } catch {} }
+      if (_worklet === nextWorklet) _worklet = null
+      throw e
+    } finally {
+      _workletStartPromise = null
     }
-  })
-
-  // Corestore lives under the app's document directory (file:// stripped).
-  const dataDir = FileSystem.documentDirectory!.replace(/^file:\/\//, '').replace(/\/$/, '')
-  // BOUNDED. callRaw neither rejects nor times out, so if the worklet fails to
-  // come up on some device - a native addon that will not load, storage it cannot
-  // write - this await never returns and the caller never renders anything. That
-  // is a permanent black screen with nothing in any log. Time it out and let the
-  // caller decide, rather than hanging the app on a backend that is not coming.
-  const TIMED_OUT = Symbol('init timeout')
-  const res = await Promise.race([
-    callRaw('init', { dataDir }),
-    new Promise((r) => setTimeout(() => r(TIMED_OUT), WORKLET_INIT_TIMEOUT_MS)),
-  ])
-  if (res === TIMED_OUT) throw new Error(`worklet init did not reply within ${WORKLET_INIT_TIMEOUT_MS}ms`)
-  // AN ERROR REPLY IS ALSO A FAILED BOOT. callRaw resolves with the whole message,
-  // so a worklet that answers `{ error }` used to land here as a success and the
-  // app carried on with an engine that had not opened anything. The UI's own init
-  // then failed, fell into its generic catch and rendered home or onboarding - so a
-  // store this device could not open presented as an EMPTY PearList, which reads as
-  // "my lists are gone" and invites exactly the storage-clearing that would make
-  // that true. Measured 2026-09-10: every way of damaging a Corestore that was
-  // tried (truncated MANIFEST, emptied CURRENT, missing MANIFEST, zeroed CORESTORE
-  // header) comes back as a clean error reply like "CURRENT file does not end with
-  // newline", never as a hang, so this is the path such a device actually takes.
-  if (res && typeof res === 'object' && (res as any).error != null) {
-    throw new Error(`worklet init failed: ${(res as any).error}`)
-  }
-
-  // Hand the worklet whatever the keystore holds, before anything can touch
-  // device-link. NOT awaited into the boot gate's failure path: a device that
-  // cannot read secure storage must still start the app - device-link is off by
-  // default, and the worst case is that pairing is unavailable until next launch.
-  try {
-    const stored = await loadStoredMnemonic()
-    await callRaw('device:provisionMnemonic', { mnemonic: stored.mnemonic, storeReadable: stored.readable })
-  } catch (e: any) {
-    bootLog('mnemonic not provisioned: ' + (e?.message ?? String(e)))
-  }
+  })()
+  return _workletStartPromise
 }
 export async function ensureBackendStarted () { await startWorklet() }
 
@@ -789,8 +827,13 @@ export default function Shell () {
       switch (method) {
         case 'shell:share': {
           osUiActive.current = true
-          const res = await Share.share({ message: args?.text ?? '', title: args?.title ?? '' })
-          return reply(id, { ok: res.action !== Share.dismissedAction })
+          try {
+            const res = await Share.share({ message: args?.text ?? '', title: args?.title ?? '' })
+            return reply(id, { ok: res.action !== Share.dismissedAction })
+          } catch (err) {
+            osUiActive.current = false
+            throw err
+          }
         }
         case 'shell:openUrl': {
           if (!args?.url) return replyError(id, 'url required')
@@ -831,9 +874,14 @@ export default function Shell () {
           if (Platform.OS === 'android') {
             if (!saveFileSupported) return replyError(id, 'saving files is not supported on this device')
             osUiActive.current = true // an OS screen: see the WebView recovery effect
-            const res = await saveTextFile(filename, content)
-            if (res.canceled) return reply(id, { canceled: true })
-            return reply(id, { ok: true, uri: res.uri, where: res.name })
+            try {
+              const res = await saveTextFile(filename, content)
+              if (res.canceled) return reply(id, { canceled: true })
+              return reply(id, { ok: true, uri: res.uri, where: res.name })
+            } catch (err) {
+              osUiActive.current = false
+              throw err
+            }
           }
           // iOS: the share sheet IS the file picker here - "Save to Files" leads to
           // the same choose-a-folder flow, and there is no SAF to use instead.
@@ -844,19 +892,30 @@ export default function Shell () {
           await FileSystem.writeAsStringAsync(uri, content, { encoding: FileSystem.EncodingType.UTF8 })
           if (!(await Sharing.isAvailableAsync())) return replyError(id, 'this device cannot share files')
           osUiActive.current = true
-          await Sharing.shareAsync(uri, { mimeType: 'application/json', dialogTitle: 'Save ' + filename, UTI: 'public.json' })
-          return reply(id, { ok: true, uri })
+          try {
+            await Sharing.shareAsync(uri, { mimeType: 'application/json', dialogTitle: 'Save ' + filename, UTI: 'public.json' })
+            return reply(id, { ok: true, uri })
+          } catch (err) {
+            osUiActive.current = false
+            throw err
+          }
         }
         case 'shell:pickFile': {
           // '*/*' is in the type list deliberately: a .json arriving via a chat app
           // or a cloud drive is often typed as octet-stream, and a picker that
           // cannot see the file is indistinguishable from a broken export.
           osUiActive.current = true
-          const res = await DocumentPicker.getDocumentAsync({
-            type: ['application/json', 'text/plain', '*/*'],
-            copyToCacheDirectory: true,
-            multiple: false,
-          })
+          let res: any
+          try {
+            res = await DocumentPicker.getDocumentAsync({
+              type: ['application/json', 'text/plain', '*/*'],
+              copyToCacheDirectory: true,
+              multiple: false,
+            })
+          } catch (err) {
+            osUiActive.current = false
+            throw err
+          }
           if (res.canceled) return reply(id, { canceled: true })
           const asset = res.assets && res.assets[0]
           if (!asset) return replyError(id, 'no file selected')
@@ -900,7 +959,7 @@ export default function Shell () {
               }
             } catch { camera = false }
           }
-          osUiActive.current = true
+          if (camera && !prompted) osUiActive.current = true
           return reply(id, { ok: true, camera, prompted })
         }
         case 'shell:haptic': {
@@ -928,9 +987,11 @@ export default function Shell () {
           return reply(id, { supported: bgSyncSupported, enabled: on })
         }
         case 'shell:notifications:get': {
+          if (_notifLoadPromise) await _notifLoadPromise.catch(() => {})
           return reply(id, { enabled: _notifEnabled })
         }
         case 'shell:notifications:set': {
+          _notifSetExplicitly = true
           const enabled = !!args?.enabled
           if (enabled) await ensureNotifPermission()
           // Reflect the actual OS permission: if the user declined, stay off.
