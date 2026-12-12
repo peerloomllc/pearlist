@@ -44,20 +44,24 @@ async function provesSamePerson (view, signerPubkey, targetWriterKey) {
   if (typeof signerPubkey !== 'string' || typeof targetWriterKey !== 'string') return false
   let signerProof = null
   let targetProof = null
+  let targetPubkey = null
   try {
     for await (const { value } of view.createReadStream(MEMBER_RANGE)) {
       if (!value || typeof value.pubkey !== 'string') continue
       if (value.pubkey === signerPubkey) signerProof = value.identityProof
-      if (value._w === targetWriterKey) targetProof = value.identityProof
+      if (value._w === targetWriterKey) {
+        targetProof = value.identityProof
+        targetPubkey = value.pubkey
+      }
     }
   } catch { return false }
 
   // No proof on either side means nothing is proven. Absence is never a match - the
   // same rule the members collapse follows, and for the same reason: treating two
   // absences as equal would let any member revoke any other.
-  if (!signerProof || !targetProof) return false
+  if (!signerProof || !targetProof || !targetPubkey) return false
   const [signerRoot, targetRoot] = await Promise.all([
-    identityRootOf(signerProof), identityRootOf(targetProof),
+    identityRootOf(signerProof, signerPubkey), identityRootOf(targetProof, targetPubkey),
   ])
   return !!(signerRoot && targetRoot && signerRoot === targetRoot)
 }

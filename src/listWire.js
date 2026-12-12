@@ -95,7 +95,7 @@ async function sameIdentityAsOwner (view, candidate, ownerPubkey) {
     }
   } catch { return false }
   if (!candProof || !ownerProof) return false
-  const [a, b] = await Promise.all([identityRootOf(candProof), identityRootOf(ownerProof)])
+  const [a, b] = await Promise.all([identityRootOf(candProof, candidate), identityRootOf(ownerProof, ownerPubkey)])
   return !!(a && b && a === b)
 }
 function itemRange (listId) { return { gt: 'item:' + listId + ':', lt: 'item:' + listId + ':~' } }
@@ -369,6 +369,7 @@ async function applyListOp (op, ctx) {
                   await sameIdentityAsOwner(view, v.owner, existing.owner)
       }
       if (!allowed) return
+      if (existing.deleted === true) return
       if (typeof existing.updatedAt === 'number' && v.updatedAt <= existing.updatedAt) return
       await view.put('space', v)
       if (v.deleted && !existing.deleted && typeof emit === 'function') { try { emit('space:deleted', { groupId }) } catch {} }
@@ -515,7 +516,10 @@ async function maybeNotify (ctx, key, value, existing) {
   // device when I apply their check, per the list's notify mode. `done` scans the
   // list and only fires once the last open item is checked; the just-checked item
   // is already in the view.
-  if (isItem && value.checked === true && !(existing && existing.checked === true) && view) {
+  const nowMs = Date.now()
+  const wasChecked = existing ? effectiveChecked(existing, nowMs) : false
+  const nowChecked = effectiveChecked(value, nowMs)
+  if (isItem && nowChecked && !wasChecked && view) {
     const listId = key.split(':')[1]
     const list = (await view.get('list:' + listId))?.value
     // THE CREATOR IS A PERSON, NOT THE PHONE THEY HAPPENED TO CREATE IT ON. This
@@ -532,7 +536,6 @@ async function maybeNotify (ctx, key, value, existing) {
         let anyOpen = false
         // effectiveChecked: without it a list of weekly chores reads as all-done
         // for the rest of the week and the notification never fires again.
-        const nowMs = Date.now()
         for await (const { value: it } of view.createReadStream(itemRange(listId))) {
           if (it && !it.deleted && !effectiveChecked(it, nowMs)) { anyOpen = true; break }
         }
@@ -717,8 +720,8 @@ function nextDueAt (item, now) {
 // schedules nothing rather than guessing.
 function reminderTargetOf (item, list) {
   if (!item || item.deleted === true) return null
-  if (typeof item.assignee === 'string' && item.assignee) return item.assignee
   if (!list || list.deleted === true) return null
+  if (typeof item.assignee === 'string' && item.assignee) return item.assignee
   if (typeof list.assignee === 'string' && list.assignee) return list.assignee
   if (typeof item.remindBy === 'string' && item.remindBy) return item.remindBy
   if (typeof list.createdBy === 'string' && list.createdBy) return list.createdBy

@@ -176,12 +176,13 @@ function takeLists (lists, budget) {
   for (const l of (lists || [])) {
     if (!l || typeof l !== 'object') continue
     if (out.length >= MAX_LISTS) break
+    const isNote = clean(l.kind) === 'note'
     const entries = []
     for (const it of (Array.isArray(l.items) ? l.items : [])) {
       if (!it || typeof it !== 'object') continue
       if (budget.left <= 0) break
       const text = str(it.text)
-      if (!text) continue // a row with no text is not an item
+      if (!text && !isNote) continue // a row with no text is not an item (blank lines stay in notes)
       entries.push(exportItem({ ...it, text }))
       budget.left--
     }

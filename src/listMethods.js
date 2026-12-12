@@ -498,13 +498,13 @@ function adoptProfileFromMyOtherDevice (ctx, rows) {
   if (!candidates.length) return
 
   ;(async () => {
-    const myRoot = await identityRootOf(mine.identityProof)
+    const myRoot = await identityRootOf(mine.identityProof, self)
     if (!myRoot) return
     // Newest first, so linking a third phone adopts the name you most recently set
     // rather than whichever row happens to sort first.
     candidates.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
     for (const row of candidates) {
-      if (await identityRootOf(row.identityProof) !== myRoot) continue // not us
+      if (await identityRootOf(row.identityProof, row.pubkey) !== myRoot) continue // not us
       const guard = self + ':' + row.identityProof
       if (_profileAdopted.has(guard)) return
       _profileAdopted.add(guard)
@@ -1178,9 +1178,16 @@ const methods = {
     // serve is exactly the failure being repaired - unbounded here would reproduce
     // the hang this whole line of work exists to remove.
     const TIMED_OUT = Symbol('repair timeout')
+    let timedOut = false
+    const joinP = ctx.joinGroup({ inviteKey, announce: row.announce !== false, namespace })
+    joinP.then(async () => {
+      if (!timedOut || !row.joinedAt) return
+      const now = (await ctx.localDb.get('groups:joined:' + groupId).catch(() => null))?.value
+      if (now) await ctx.localDb.put('groups:joined:' + groupId, { ...now, joinedAt: row.joinedAt }).catch(() => {})
+    }).catch(() => {})
     const raced = await Promise.race([
-      ctx.joinGroup({ inviteKey, announce: row.announce !== false, namespace }),
-      new Promise((r) => setTimeout(() => r(TIMED_OUT), SPACE_REPAIR_TIMEOUT_MS)),
+      joinP,
+      new Promise((r) => setTimeout(() => { timedOut = true; r(TIMED_OUT) }, SPACE_REPAIR_TIMEOUT_MS)),
     ])
     if (raced === TIMED_OUT) {
       return { ok: false, rebuilt: false, why: 'did-not-open', reason: (ctx.engine && ctx.engine.unmounted && ctx.engine.unmounted.get(groupId)) || null }
@@ -1216,6 +1223,7 @@ const methods = {
     const meta = await readRow(base, 'space')
     if (!await canActAsOwner(ctx, base, meta)) throw new Error('only the owner can delete a space')
     await putRow(ctx, groupId, 'space', { ...meta, deleted: true, deletedAt: Date.now() })
+    await delSpaceRecord(ctx, groupId)
     await ctx.localDb.del('groups:joined:' + groupId).catch(() => {})
     setTimeout(() => { ctx.destroyGroup(groupId).catch(() => {}) }, SPACE_DELETE_GRACE_MS)
     return { ok: true }
@@ -1226,6 +1234,7 @@ const methods = {
   // member's UI after it receives space:deleted (it already has the tombstone,
   // so no propagation grace is needed).
   'space:forget': async ({ groupId }, ctx) => {
+    await delSpaceRecord(ctx, groupId)
     await ctx.localDb.del('groups:joined:' + groupId).catch(() => {})
     await ctx.destroyGroup(groupId).catch(() => {})
     return { ok: true }
@@ -1497,9 +1506,9 @@ const methods = {
   // a roster row, so no peer has ever seen it as a member. Dropping it locally IS
   // the complete departure. `retracted` says which of the two happened.
   'space:leave': async ({ groupId }, ctx) => {
-    const base = viewFor(ctx, groupId)
+    const base = ctx.bases.get(groupId)
     let retracted = false
-    if (base.writable) {
+    if (base && base.writable) {
       const mine = await readRow(base, memberKey(pubkeyHex(ctx)))
       await putRow(ctx, groupId, memberKey(pubkeyHex(ctx)), { ...(mine || {}), left: true })
       retracted = true
@@ -1510,7 +1519,7 @@ const methods = {
     // proposals/2026-07-31-your-spaces-follow-you.md, "the lifecycle".
     await delSpaceRecord(ctx, groupId)
     await ctx.localDb.del('groups:joined:' + groupId).catch(() => {})
-    setTimeout(() => { ctx.destroyGroup(groupId).catch(() => {}) }, SPACE_DELETE_GRACE_MS)
+    if (base) setTimeout(() => { ctx.destroyGroup(groupId).catch(() => {}) }, SPACE_DELETE_GRACE_MS)
     return { ok: true, retracted }
   },
 
@@ -1819,8 +1828,14 @@ const methods = {
         for await (const { value: l } of base.view.createReadStream(LIST_RANGE)) {
           if (!l || l.deleted) continue
           const items = []
+          const seenCrews = new Set()
           for await (const { value: it } of base.view.createReadStream(itemRange(l.id))) {
-            if (it && !it.deleted) items.push(it)
+            if (!it || it.deleted) continue
+            if (it.crew) {
+              if (seenCrews.has(it.crew)) continue
+              seenCrews.add(it.crew)
+            }
+            items.push(it)
           }
           lists.push({ name: l.name, kind: l.kind, notifyOnComplete: l.notifyOnComplete, color: l.color, pinned: l.pinned, labels: l.labels, items })
         }
@@ -2538,7 +2553,7 @@ const methods = {
         await base.update()
         const lists = new Map()
         for await (const { value } of base.view.createReadStream(LIST_RANGE)) {
-          if (value && value.id) lists.set(value.id, value)
+          if (value && value.id && !value.deleted) lists.set(value.id, value)
         }
         // MY PHONES, not this phone. A reminder resolves to a DEVICE key (an
         // assignee, or whoever set it), so a chore reminder aimed at someone with two
