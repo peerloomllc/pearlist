@@ -327,7 +327,7 @@ function Button ({ variant = 'primary', children, style, ...rest }) {
   const variants = {
     primary: { background: c.primary, color: c.text.onPrimary, border: 'none' },
     secondary: { background: c.surface.input, color: c.text.primary, border: `1px solid ${c.text.muted}` },
-    danger: { background: c.error, color: '#000', border: 'none' },
+    danger: { background: c.error, color: c.text.onPrimary, border: 'none' },
     // A destructive choice that should not compete with the main one beside it.
     dangerOutline: { background: 'transparent', color: c.error, border: `1px solid ${c.error}` },
   }
@@ -368,12 +368,40 @@ function Field ({ value, onChange, placeholder, onEnter, autoFocus }) {
 // fights scrolling. Listeners are native because React's touch handlers are
 // passive and cannot preventDefault the page from scrolling along.
 const SHEET_EASE = 'transform 280ms cubic-bezier(0.32,0.72,0,1)'
+// Module-level back stack for sheets, dialogs, tour and scanner overlays so
+// Android Back always dismisses the top-most overlay first.
+const _backStack = []
+const _backListeners = new Set()
+function notifyBackStack () { for (const fn of _backListeners) { try { fn(_backStack.length) } catch {} } }
+function popBackStack () {
+  if (_backStack.length === 0) return false
+  const top = _backStack[_backStack.length - 1]
+  top.close()
+  return true
+}
+function useBackLayer (active, onClose) {
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+  useEffect(() => {
+    if (!active) return
+    const entry = { close: () => closeRef.current?.() }
+    _backStack.push(entry)
+    notifyBackStack()
+    return () => {
+      const idx = _backStack.lastIndexOf(entry)
+      if (idx !== -1) _backStack.splice(idx, 1)
+      notifyBackStack()
+    }
+  }, [active])
+}
+
 function BottomSheet ({ open, onClose, title, children, z = 100 }) {
   const [render, setRender] = useState(open)
   const [shown, setShown] = useState(false)
   const sheetRef = useRef(null)
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
+  useBackLayer(open, () => onCloseRef.current?.())
   useEffect(() => {
     if (open) { setRender(true); const t = setTimeout(() => setShown(true), 20); return () => clearTimeout(t) }
     setShown(false); const t = setTimeout(() => setRender(false), 280); return () => clearTimeout(t)
@@ -831,6 +859,7 @@ function QrImage ({ text, size = 200 }) {
 // a browser and in a WebView once the shell grants camera permission. (The suite
 // uses a native scanner; this keeps scanning working before the shell exists.)
 function ScannerView ({ open, onClose, onDecode }) {
+  useBackLayer(open, onClose)
   const videoRef = useRef(null)
   const [error, setError] = useState(null)
   useEffect(() => {
@@ -1181,7 +1210,7 @@ function ConfirmHost () {
           does not read as the obvious choice by size alone. Applies to every
           askConfirm (Remove, Leave, Clear learned aisles...). */}
       <div style={{ display: 'flex', gap: sp.sm }}>
-        <button onClick={() => done(true)} style={{ flex: 1, padding: '11px 14px', borderRadius: r.md, border: 'none', background: state?.danger ? c.error : c.primary, color: state?.danger ? '#000' : c.text.onPrimary, fontSize: 14, fontWeight: 500, cursor: 'pointer' }}>{state?.confirmLabel || 'Confirm'}</button>
+        <button onClick={() => done(true)} style={{ flex: 1, padding: '11px 14px', borderRadius: r.md, border: 'none', background: state?.danger ? c.error : c.primary, color: c.text.onPrimary, fontSize: 14, fontWeight: 500, cursor: 'pointer' }}>{state?.confirmLabel || 'Confirm'}</button>
         {/* `noCancel` makes this an acknowledgement rather than a choice. Offering
             "Cancel" on a notice invites the question "cancel what?" about
             something that has already happened. */}
@@ -1357,6 +1386,7 @@ function useAisleDrag ({ items, aisleView, scrollRef, builtins, sinkChecked, onR
   }
 
   const begin = (kind, id, aisle, el, x, y, source) => {
+    if (S.current && S.current.id) cleanup()
     const s = S.current = { kind, id, aisle, el, startX: x, startY: y, x, y, active: false }
     s.onEnd = () => {
       if (s.active) { commit(s); justDragged.current = true; setTimeout(() => { justDragged.current = false }, 350) }
@@ -1381,6 +1411,9 @@ function useAisleDrag ({ items, aisleView, scrollRef, builtins, sinkChecked, onR
     onTouchStart: (e) => { const t = e.touches[0]; if (t) begin(kind, id, aisle, dragEl(e.currentTarget, kind), t.clientX, t.clientY, 'touch') },
     onPointerDown: (e) => { if (e.pointerType === 'touch') return; if (e.button != null && e.button !== 0) return; begin(kind, id, aisle, dragEl(e.currentTarget, kind), e.clientX, e.clientY, 'mouse') },
   }), [])
+
+  // Clean up any active drag listeners/timers/rAF if the component unmounts.
+  useEffect(() => () => cleanup(), [])
 
   return { dragProps, dragOver, lifted, didDrag: () => justDragged.current }
 }
@@ -1699,6 +1732,7 @@ const TOUR_STEPS = [
   { Icon: ShareNetwork, title: 'Invite your people', body: 'Tap the share icon to invite others. Everyone syncs peer-to-peer, with no account and no server.' },
 ]
 function GuidedTour ({ open, onDone, onCreate, onJoin, onRestore }) {
+  useBackLayer(open, onDone)
   const [i, setI] = useState(0)
   useEffect(() => { if (open) setI(0) }, [open])
   if (!open) return null
@@ -1905,6 +1939,15 @@ export default function App () {
     return sp
   }, [])
 
+  const listsLoadSeqRef = useRef(0)
+  const itemsLoadSeqRef = useRef(0)
+  const membersLoadSeqRef = useRef(0)
+  const syncStatusSeqRef = useRef(0)
+  const activeGidRef = useRef(null)
+  const activeListIdRef = useRef(null)
+  activeGidRef.current = gid
+  activeListIdRef.current = openListId
+
   const loadLists = useCallback(async (groupId) => {
     // A space whose base never opened throws 'unknown group' here. Before this
     // catch the rejection went unhandled, setLists never ran, `lists` kept its
@@ -1912,13 +1955,17 @@ export default function App () {
     // EMPTY one. That is what sends a user to clear app storage, which is the one
     // action that turns a recoverable space into a lost one. SyncBanner says what
     // actually happened; this just makes sure the failure is not silent.
+    const seq = ++listsLoadSeqRef.current
     const ls = await call('list:getAll', { groupId }).catch((e) => {
       console.warn('[lists] ' + (e?.message ?? String(e)))
       return []
     })
+    if (seq !== listsLoadSeqRef.current || activeGidRef.current !== groupId) return ls
     setLists(ls)
     // What the cards show. Its own catch: a card with no preview still opens.
-    call('list:previews', { groupId }).then((p) => setPreviews(p || {})).catch(() => {})
+    call('list:previews', { groupId }).then((p) => {
+      if (seq === listsLoadSeqRef.current && activeGidRef.current === groupId) setPreviews(p || {})
+    }).catch(() => {})
     // Stay on the overview by default; only keep a list open if it still exists.
     setOpenListId((cur) => (cur && ls.some(l => l.id === cur) ? cur : null))
     return ls
@@ -1929,8 +1976,10 @@ export default function App () {
   // not finished loading", which are the same thing to look at and mean opposite
   // things to a notification tap arriving on a cold start.
   const loadItems = useCallback(async (groupId, listId) => {
+    const seq = ++itemsLoadSeqRef.current
     if (!groupId || !listId) { setItems([]); setItemsListId(null); return }
-    const rows = await call('item:getAll', { groupId, listId })
+    const rows = await call('item:getAll', { groupId, listId }).catch(() => null)
+    if (!rows || seq !== itemsLoadSeqRef.current || activeGidRef.current !== groupId || activeListIdRef.current !== listId) return
     setItems(rows)
     setItemsListId(listId)
   }, [])
@@ -1945,18 +1994,24 @@ export default function App () {
   // the null that replaced it.
   const saveNote = useCallback(async (baseline, lines) => {
     if (!gid || !openListId) return []
-    await call('note:save', { groupId: gid, listId: openListId, baseline, lines })
-    const fresh = await call('item:getAll', { groupId: gid, listId: openListId })
-    setItems(fresh)
+    const targetGid = gid
+    const targetListId = openListId
+    await call('note:save', { groupId: targetGid, listId: targetListId, baseline, lines })
+    const fresh = await call('item:getAll', { groupId: targetGid, listId: targetListId })
+    if (activeGidRef.current === targetGid && activeListIdRef.current === targetListId) {
+      setItems(fresh)
+    }
     return fresh
   }, [gid, openListId])
 
   // Refresh the household roster, and publish our own member row once we are a
   // writable member and not yet listed (so peers can resolve our assignee pubkey).
   const loadMembers = useCallback(async (groupId, self) => {
+    const seq = ++membersLoadSeqRef.current
     const ms = await call('member:getAll', { groupId }).catch(() => [])
     const rm = await call('member:getRemoved', { groupId }).catch(() => [])
     const cr = await call('crew:list', { groupId }).catch(() => null)
+    if (seq !== membersLoadSeqRef.current || activeGidRef.current !== groupId) return ms
     setMembers(ms)
     setRemovedMembers(rm)
     setCrews(cr && Array.isArray(cr.crews) ? cr : { crews: [], canEdit: false })
@@ -1979,11 +2034,14 @@ export default function App () {
     // re-reads only on a genuine disagreement, rather than refetching every space on
     // every roster tick.
     call('space:revocationStatus', { groupId }).then((st) => {
+      if (seq !== membersLoadSeqRef.current || activeGidRef.current !== groupId) return
       setRevoke(st)
       if (!st || typeof st.isOwner !== 'boolean') return
       const row = spacesRef.current.find((s) => s.groupId === groupId)
       if (row && !!row.owner !== st.isOwner) loadSpaces()
-    }).catch(() => setRevoke(null))
+    }).catch(() => {
+      if (seq === membersLoadSeqRef.current && activeGidRef.current === groupId) setRevoke(null)
+    })
     // Re-publish our roster row until it lands... but NOT if we were removed. An
     // evicted member is filtered out of `ms` forever, so without this guard the
     // "I'm missing, republish" retry would fire on every refresh tick and append a
@@ -2026,7 +2084,9 @@ export default function App () {
   // device that has just been admitted becomes writable and gains a roster in the
   // same tick.
   const loadSyncStatus = useCallback(async (groupId) => {
-    setSyncStatus(await call('space:status', { groupId }).catch(() => null))
+    const seq = ++syncStatusSeqRef.current
+    const st = await call('space:status', { groupId }).catch(() => null)
+    if (seq === syncStatusSeqRef.current && activeGidRef.current === groupId) setSyncStatus(st)
   }, [])
 
   // Getting back a space that would not open.
@@ -2344,11 +2404,16 @@ export default function App () {
 
   // Android back button / gesture: tell the shell whether there is an in-app
   // overlay to dismiss, so it consumes the press instead of exiting the app.
+  const [backDepth, setBackDepth] = useState(() => _backStack.length)
+  useEffect(() => {
+    _backListeners.add(setBackDepth)
+    return () => { _backListeners.delete(setBackDepth) }
+  }, [])
   navRef.current = { viewPhoto, donateReminder, listPicker, sheet, view, openListId }
   useEffect(() => {
-    const canBack = !!(viewPhoto || donateReminder || listPicker || sheet || view || openListId)
+    const canBack = !!(backDepth > 0 || viewPhoto || donateReminder || listPicker || sheet || view || openListId)
     call('shell:navState', { canBack }).catch(() => {})
-  }, [viewPhoto, donateReminder, listPicker, sheet, view, openListId])
+  }, [backDepth, viewPhoto, donateReminder, listPicker, sheet, view, openListId])
 
   // The shell forwards a hardware back press as a 'back' event when canBack was
   // true; close the top-most layer (registered once, reads latest via navRef).
@@ -2357,6 +2422,7 @@ export default function App () {
     // The photo viewer sits above everything, including the item sheet it may
     // have been opened from, so it closes first.
     if (n.viewPhoto) setViewPhoto(null)
+    else if (popBackStack()) return
     else if (n.donateReminder) setDonateReminder(false)
     else if (n.listPicker) setListPicker(null)
     else if (n.sheet) { setSheet(null); setDeleteTarget(null) }
@@ -2900,20 +2966,31 @@ export default function App () {
     // is mostly exceptions; here we only act on it.
     const clearing = shouldClear({ on: clearOnChecked, checked: nowChecked, listKind: openList?.kind, crew: !!crewOf(item) })
     setItems((cur) => clearing ? cur.filter(i => i.id !== item.id) : cur.map(i => i.id === item.id ? { ...i, checked: nowChecked } : i)) // optimistic
-    await call('item:toggle', { groupId: gid, listId: openListId, itemId: item.id, checked: nowChecked })
-    // TOGGLE FIRST, THEN DELETE, rather than deleting outright. The check is what
-    // the rest of the space is told about: "Every completion" alerts and the
-    // list-creator's completed banner both hang off the toggle op, and skipping it
-    // would make a cleared item vanish from other phones with nobody notified.
-    if (clearing) {
-      // Restored UNCHECKED: you cleared the wrong item, so what you want back is
-      // something still to buy, not something already ticked off.
-      const snap = { text: item.text, qty: item.qty, note: item.note, url: item.url, assignee: item.assignee, checked: false }
-      await call('item:delete', { groupId: gid, listId: openListId, itemId: item.id })
+    try {
+      await call('item:toggle', { groupId: gid, listId: openListId, itemId: item.id, checked: nowChecked })
+      // TOGGLE FIRST, THEN DELETE, rather than deleting outright. The check is what
+      // the rest of the space is told about: "Every completion" alerts and the
+      // list-creator's completed banner both hang off the toggle op, and skipping it
+      // would make a cleared item vanish from other phones with nobody notified.
+      if (clearing) {
+        // Restored UNCHECKED: you cleared the wrong item, so what you want back is
+        // something still to buy, not something already ticked off.
+        const snap = {
+          text: item.text, qty: item.qty, note: item.note, url: item.url, assignee: item.assignee, checked: false,
+          category: item.category || null, categoryBy: item.categoryBy || null,
+          remindAt: typeof item.remindAt === 'number' ? item.remindAt : null,
+          repeat: item.repeat || null, repeatEvery: item.repeatEvery || null, repeatDays: item.repeatDays || null,
+        }
+        await call('item:delete', { groupId: gid, listId: openListId, itemId: item.id })
+        await loadItems(gid, openListId)
+        setPendingUndo({ snap, listId: openListId })
+      } else {
+        await loadItems(gid, openListId)
+      }
+    } catch (e) {
       await loadItems(gid, openListId)
-      setPendingUndo({ snap, listId: openListId })
-    } else {
-      await loadItems(gid, openListId)
+      setBanner(problem('Could not update that item', e))
+      return
     }
     // Checking this item just completed the list (every item now checked) ->
     // offer to delete it. `items` is the pre-toggle state, so this fires only on
@@ -2938,11 +3015,21 @@ export default function App () {
       await loadItems(gid, openListId)
       return
     }
-    const snap = { text: item.text, qty: item.qty, note: item.note, url: item.url, assignee: item.assignee, checked: !!item.checked }
+    const snap = {
+      text: item.text, qty: item.qty, note: item.note, url: item.url, assignee: item.assignee, checked: !!item.checked,
+      category: item.category || null, categoryBy: item.categoryBy || null,
+      remindAt: typeof item.remindAt === 'number' ? item.remindAt : null,
+      repeat: item.repeat || null, repeatEvery: item.repeatEvery || null, repeatDays: item.repeatDays || null,
+    }
     setItems((cur) => cur.filter(i => i.id !== item.id)) // optimistic
-    await call('item:delete', { groupId: gid, listId: openListId, itemId: item.id })
-    await loadItems(gid, openListId)
-    setPendingUndo({ snap, listId: openListId })
+    try {
+      await call('item:delete', { groupId: gid, listId: openListId, itemId: item.id })
+      await loadItems(gid, openListId)
+      setPendingUndo({ snap, listId: openListId })
+    } catch (e) {
+      await loadItems(gid, openListId)
+      setBanner(problem('Could not delete that item', e))
+    }
   }
   async function undoDelete () {
     const p = pendingUndo; if (!p) return
@@ -2952,9 +3039,14 @@ export default function App () {
       const { itemId } = await call('item:add', { groupId: gid, listId: p.listId, text: s.text, qty: s.qty })
       if (s.note || s.url) await call('item:edit', { groupId: gid, listId: p.listId, itemId, note: s.note || '', url: s.url || '' })
       if (s.assignee) await call('item:assign', { groupId: gid, listId: p.listId, itemId, assignee: s.assignee })
+      if (s.repeat) await call('item:setRepeat', { groupId: gid, listId: p.listId, itemId, repeat: s.repeat, every: s.repeatEvery, days: s.repeatDays }).catch(() => {})
+      if (typeof s.remindAt === 'number') await call('item:setReminder', { groupId: gid, listId: p.listId, itemId, remindAt: s.remindAt }).catch(() => {})
+      if (s.category) await call('ai:setCategory', { groupId: gid, listId: p.listId, itemId, category: s.category, by: s.categoryBy || 'user' }).catch(() => {})
       if (s.checked) await call('item:toggle', { groupId: gid, listId: p.listId, itemId, checked: true })
       await loadItems(gid, openListId)
-    } catch {}
+    } catch (e) {
+      setBanner(problem('Could not restore that item', e))
+    }
   }
   // Adding a list is two steps: submit the name (+ or Enter) opens the category
   // prompt; picking a category finalizes creation. The typed name stays in the
@@ -3125,7 +3217,11 @@ export default function App () {
     setSheet(null)
     if (!checked.length) return
     setItems((cur) => cur.map((i) => ({ ...i, checked: false }))) // optimistic
-    for (const it of checked) await call('item:toggle', { groupId: gid, listId: openListId, itemId: it.id, checked: false })
+    try {
+      for (const it of checked) await call('item:toggle', { groupId: gid, listId: openListId, itemId: it.id, checked: false })
+    } catch (e) {
+      setBanner(problem('Could not reset that list', e))
+    }
     await loadItems(gid, openListId)
   }
   // Delete every checked item at once (asked for 2026-10-19). Checked items stay
@@ -3149,7 +3245,11 @@ export default function App () {
     if (!ok) return
     const ids = new Set(checked.flatMap((i) => i.crewRows ? i.crewRows.map((r) => r.id) : [i.id]))
     setItems((cur) => cur.filter((i) => !ids.has(i.id))) // optimistic
-    for (const it of checked) await call('item:delete', { groupId: gid, listId: openListId, itemId: it.id, ...(it.crewRows ? { all: true } : {}) })
+    try {
+      for (const it of checked) await call('item:delete', { groupId: gid, listId: openListId, itemId: it.id, ...(it.crewRows ? { all: true } : {}) })
+    } catch (e) {
+      setBanner(problem('Could not delete checked items', e))
+    }
     await loadItems(gid, openListId)
   }
   async function applyTheme (mode) { setTheme(mode); setThemeMode(mode) }
@@ -3232,7 +3332,7 @@ export default function App () {
             // so there is no item list, no add-item composer and no aisle UI.
             <>
               <NotePhotos groupId={gid} list={openList} onView={setViewPhoto} onChanged={() => loadLists(gid)} />
-              <NoteEditor rows={items} onSave={saveNote} />
+              <NoteEditor key={openListId} rows={items} onSave={saveNote} />
             </>
           ) : (
           <>
@@ -3389,7 +3489,6 @@ export default function App () {
           : [...new Set(items.map((i) => i.category).filter(Boolean))]}
         onSave={async (patch) => {
           await call('item:edit', { groupId: gid, listId: openListId, itemId: sheet.item.id, text: patch.text, qty: patch.qty, note: patch.note, url: patch.url })
-          if (patch.assigneesChanged) await call('item:assignMany', { groupId: gid, listId: openListId, itemId: sheet.item.id, assignees: patch.assignees })
           // Repeat first: item:setReminder accepts a past time only on an item that
           // already repeats, so turning both on in one save needs this order.
           if (patch.repeatChanged) {
@@ -3409,6 +3508,10 @@ export default function App () {
             await call('ai:setCategory', { groupId: gid, listId: openListId, itemId: sheet.item.id, category: cat, by: 'user' }).catch(() => {})
             if (cat && isGroceryList) { if (!aisles.AISLES.includes(cat)) rememberCustomAisle(gid, cat); rememberOverride(patch.text || sheet.item.text, cat) }
           }
+          // Run item:assignMany LAST so newly created crew copies inherit the
+          // updated repeat, reminder and category, and tombstoning the old row
+          // cannot break those calls with 'item not found'.
+          if (patch.assigneesChanged) await call('item:assignMany', { groupId: gid, listId: openListId, itemId: sheet.item.id, assignees: patch.assignees })
           await loadItems(gid, openListId); setSheet(null)
         }}
         onDelete={async () => { await call('item:delete', { groupId: gid, listId: openListId, itemId: sheet.item.id, ...(sheet.item.crewRows ? { all: true } : {}) }); await loadItems(gid, openListId); setSheet(null) }}
@@ -3426,13 +3529,19 @@ export default function App () {
 
 function StartSheet ({ open, onClose, onCreate }) {
   const [name, setName] = useState('')
-  useEffect(() => { if (open) setName('') }, [open])
-  const create = () => onCreate(name.trim() || 'My space')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => { if (open) { setName(''); setBusy(false) } }, [open])
+  const create = async () => {
+    if (busy) return
+    setBusy(true)
+    try { await onCreate(name.trim() || 'My space') }
+    finally { setBusy(false) }
+  }
   return (
     <BottomSheet open={open} onClose={onClose} title='Name your space'>
       <div style={{ display: 'flex', flexDirection: 'column', gap: sp.md }}>
         <Field value={name} onChange={setName} placeholder='e.g. Family, Party Crew, Roommates' autoFocus onEnter={create} />
-        <Button onClick={create}>Create space</Button>
+        <Button disabled={busy} style={{ opacity: busy ? 0.5 : 1 }} onClick={create}>{busy ? 'Creating…' : 'Create space'}</Button>
       </div>
     </BottomSheet>
   )
@@ -3577,7 +3686,12 @@ function InviteSheet ({ open, onClose, inviteKey, spaceName }) {
   const [copied, setCopied] = useState(false)
   useEffect(() => { if (open) setCopied(false) }, [open])
   const link = inviteUrl(inviteKey)
-  const copy = async () => { try { await navigator.clipboard.writeText(link) } catch {} setCopied(true) }
+  const copy = async () => {
+    let ok = false
+    try { const r = await call('shell:clipboard', { text: link }); ok = r?.ok !== false } catch {}
+    if (!ok) { try { await navigator.clipboard.writeText(link); ok = true } catch {} }
+    if (ok) setCopied(true)
+  }
   const share = () => { try { call('shell:share', { title: 'PearList invite', text: `Join ${spaceName || 'my space'} on PearList:\n\n` + link }) } catch {} }
   return (
     <BottomSheet open={open} onClose={onClose} title={`Invite to ${spaceName || 'this space'}`}>
@@ -3601,7 +3715,12 @@ function InviteSheet ({ open, onClose, inviteKey, spaceName }) {
 function PairLinkSheet ({ open, url, onClose }) {
   const [copied, setCopied] = useState(false)
   useEffect(() => { if (open) setCopied(false) }, [open])
-  const copy = async () => { try { await navigator.clipboard.writeText(url) } catch {} setCopied(true) }
+  const copy = async () => {
+    let ok = false
+    try { const r = await call('shell:clipboard', { text: url }); ok = r?.ok !== false } catch {}
+    if (!ok) { try { await navigator.clipboard.writeText(url); ok = true } catch {} }
+    if (ok) setCopied(true)
+  }
   return (
     <BottomSheet open={open} onClose={onClose} title='Pair a device'>
       <p style={{ color: c.warn, fontSize: 14, fontWeight: 400, textAlign: 'center', margin: `0 0 ${sp.sm}px` }}>
@@ -4600,6 +4719,7 @@ function Banner ({ text, onClose }) {
 // is why the copy says "remove", never "block".
 function MembersSheet ({ open, onClose, members, selfPubkey, spaceName, isOwner, onRemove, removed = [], onRestore, revoke, crews = [], canEditCrews, onSaveCrew, onDeleteCrew }) {
   const [editing, setEditing] = useState(null) // a group being edited, or { id: null } for a new one
+  useEffect(() => { if (!open) setEditing(null) }, [open])
   const sectionLabel = { color: c.text.secondary, fontSize: 12, fontWeight: 500, textTransform: 'uppercase', letterSpacing: 0.6, padding: `${sp.lg}px ${sp.xs}px ${sp.xs}px` }
   return (
     <>
@@ -4809,6 +4929,7 @@ function Setting ({ title, about, aboutLink, control, extra, first, alignTop, on
 // The seeder section's modal: a question with two buttons, a spinner while
 // something runs, or a result with one button. The same design as PearCircle's.
 function SeederModal ({ title, text, busy = false, confirmLabel, danger = false, onConfirm, onClose, closeLabel = 'Cancel' }) {
+  useBackLayer(!busy && !!onClose, onClose)
   return (
     <div data-testid='seeder-modal' style={{ position: 'fixed', inset: 0, zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.6)', padding: sp.lg }}>
       <div style={{ background: c.surface.elevated, borderRadius: r.lg, padding: sp.lg, maxWidth: 400, width: '100%', border: `1px solid ${c.divider}`, textAlign: 'center' }}>
@@ -4993,10 +5114,13 @@ function ProfileView ({ profile, theme, onTheme, autoCollapse, onAutoCollapse, s
   // which is how it looked on hardware 2026-07-29: type a name, tap Save, nothing
   // happens, no reason given. Say what happened instead.
   async function renameThisDevice (nickname) {
-    const res = await call('device:setNickname', { nickname }).catch(() => null)
+    let res = null
+    let err = null
+    try { res = await call('device:setNickname', { nickname }) }
+    catch (e) { err = e }
     await loadDevices()
-    if (res && !res.ok) {
-      alert(res.writable === false
+    if (err || (res && !res.ok)) {
+      alert(res?.writable === false
         ? 'This phone was removed from your account on another phone, so it can no longer change it. Link it again to use it as yours.'
         : 'Could not save that name. Try again in a moment.')
     }
@@ -5696,7 +5820,8 @@ function ItemSheet ({ open, item, groupId, onViewPhoto, onPhotoChanged, kind, no
   const [unit, setUnit] = useState('weekly')
   const [days, setDays] = useState([1, 2, 3, 4, 5])
   const [pickWhen, setPickWhen] = useState(false)
-  useEffect(() => { if (open && item) { setText(item.text || ''); setQty(item.qty || 1); { const a = mates.length > 1 ? mates.map((r) => r.assignee).filter(Boolean) : (item.assignee ? [item.assignee] : []); setAssignees(a); setStartAssignees(a) } setNote(item.note || ''); setUrl(item.url || ''); setCategory(item.category || null); setCatTouched(false); setPicking(false); setPickingAisle(false); setRemindAt(typeof item.remindAt === 'number' ? item.remindAt : null); loadRepeat(item) } }, [open, item])
+  const [saving, setSaving] = useState(false)
+  useEffect(() => { if (open && item) { setText(item.text || ''); setQty(item.qty || 1); { const a = mates.length > 1 ? mates.map((r) => r.assignee).filter(Boolean) : (item.assignee ? [item.assignee] : []); setAssignees(a); setStartAssignees(a) } setNote(item.note || ''); setUrl(item.url || ''); setCategory(item.category || null); setCatTouched(false); setPicking(false); setPickingAisle(false); setPickWhen(false); setSaving(false); setRemindAt(typeof item.remindAt === 'number' ? item.remindAt : null); loadRepeat(item) } }, [open, item])
   function loadRepeat (it) {
     const sched = scheduleOf(it)
     if (sched && sched.every > 1) { setMode('every'); setEvery(sched.every); setUnit(sched.kind) } else if (sched && sched.days) { setMode('days'); setDays(sched.days) } else setMode(sched ? sched.kind : '')
@@ -5826,8 +5951,18 @@ function ItemSheet ({ open, item, groupId, onViewPhoto, onPhotoChanged, kind, no
               style={{ flex: 1, minWidth: 0, padding: '12px 14px', background: c.surface.input, color: c.text.primary, border: `1px solid ${c.border}`, borderRadius: r.md, fontSize: 15, fontWeight: 300, fontFamily: FONT, outline: 'none' }} />
             {url.trim() ? <button onClick={() => openUrl(url.trim().match(/^https?:\/\//i) ? url.trim() : 'https://' + url.trim())} aria-label='Open link' style={{ width: 46, flexShrink: 0, borderRadius: r.md, border: `1px solid ${c.border}`, background: c.surface.input, color: c.accent, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><LinkIcon /></button> : null}
           </div>
-          <Button onClick={() => onSave({ text: text.trim(), qty, assignees, assigneesChanged: [...assignees].sort().join() !== [...startAssignees].sort().join(), note: note.trim(), url: url.trim(), category, catTouched, remindAt, repeat, every: repeatPatch.every, days: repeatPatch.days, repeatChanged: !(sameSchedule || (!draftSched && !savedSched)) })}>Save</Button>
-          <Button variant='danger' onClick={onDelete}>Delete item</Button>
+          <Button disabled={saving || !text.trim()} style={{ opacity: saving || !text.trim() ? 0.5 : 1 }} onClick={async () => {
+            if (saving || !text.trim()) return
+            setSaving(true)
+            try {
+              await onSave({ text: text.trim(), qty, assignees, assigneesChanged: [...assignees].sort().join() !== [...startAssignees].sort().join(), note: note.trim(), url: url.trim(), category, catTouched, remindAt, repeat, every: repeatPatch.every, days: repeatPatch.days, repeatChanged: !(sameSchedule || (!draftSched && !savedSched)) })
+            } finally { setSaving(false) }
+          }}>{saving ? 'Saving…' : 'Save'}</Button>
+          <Button variant='danger' disabled={saving} style={{ opacity: saving ? 0.5 : 1 }} onClick={async () => {
+            if (saving) return
+            setSaving(true)
+            try { await onDelete() } finally { setSaving(false) }
+          }}>Delete item</Button>
         </div>
       </BottomSheet>
       <WhenSheet open={pickWhen} value={shownAt} onClose={() => setPickWhen(false)}
