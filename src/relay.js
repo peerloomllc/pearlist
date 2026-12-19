@@ -127,6 +127,12 @@ const NOT_A_PATH_FAILURE = new Set([
 let lastFailure = null
 let relayDials = 0
 function lastDirectFailure () { return lastFailure }
+// The newest dial that never connected, whatever the reason: also a phone that
+// could not be found (it is offline or asleep) and a relayed dial. Settings shows
+// it while nothing is connected. These codes are our own doing, so they are left out.
+const NOT_A_FAILURE = new Set(['SUSPENDED', 'NODE_DESTROYED', 'DUPLICATE_CONNECTION'])
+let lastFailedAny = null
+function lastFailedDial () { return lastFailedAny }
 // How many dials THIS phone sent through the relay. hyperdht's own relaying
 // counters only climb on the side that accepted, so the dialling phone read 0.
 function relayDialCount () { return relayDials }
@@ -152,8 +158,10 @@ function relayingDht (dht, { relayKey = RELAY_PUBLIC_KEY } = {}) {
     socket.on('error', (err) => {
       // A connection that opened and later dropped found its path; only a dial
       // that never opened says anything about the route.
-      if (opened || viaRelay) return
+      if (opened) return
       const code = (err && err.code) || 'UNKNOWN'
+      if (!NOT_A_FAILURE.has(code)) lastFailedAny = { code, relayed: viaRelay, at: Date.now() }
+      if (viaRelay) return
       if (NOT_A_PATH_FAILURE.has(code)) return
       failed.add(key)
       lastFailure = { code, at: Date.now() }
@@ -170,9 +178,10 @@ function relayingDht (dht, { relayKey = RELAY_PUBLIC_KEY } = {}) {
 }
 
 // Test-only: drop back to the pre-hydration state.
-function _reset () { prefs.useRelay = true; prefs.hydrated = false; lastFailure = null; relayDials = 0 }
+function _reset () { prefs.useRelay = true; prefs.hydrated = false; lastFailure = null; lastFailedAny = null; relayDials = 0 }
 
 module.exports = {
+  lastFailedDial,
   RELAY_PUBLIC_KEY,
   RELAY_PUBLIC_KEY_Z,
   PREF_KEY,

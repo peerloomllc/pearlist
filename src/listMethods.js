@@ -1983,6 +1983,7 @@ const methods = {
       randomized: !!(dht && dht.randomized),
       relayDials: relay.relayDialCount(),
       lastDirectFailure: relay.lastDirectFailure(),
+      lastFailedDial: relay.lastFailedDial(),
     }
   },
   'relay:set': async ({ on }, ctx) => {
