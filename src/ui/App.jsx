@@ -12,6 +12,7 @@ import { splitLinks, firstLink } from '../links.js'
 import { nextCollapseState } from '../autoCollapse.js'
 import { shouldClear } from '../clearOnChecked.js'
 import { checkedLast } from '../checkedLast.js'
+import { relaySummary } from '../relaySummary.js'
 import { LIST_COLORS, normalizeColor, isPinned, normalizeLabels, spaceLabels, hasLabels, LABELS_MAX, LABEL_MAX_LEN } from '../listStyle.js'
 import { orderCards, moveCard } from '../cardOrder.js'
 import { addCategory } from '../addToGroup.js'
@@ -1003,9 +1004,9 @@ function ItemRow ({ item, groupId, members, onToggle, onOpen, onPhoto, dragHandl
       <button onClick={() => onToggle(item)} data-haptic={checked ? 'light' : 'success'} aria-label={checked ? 'uncheck' : 'check'} style={{ width: 24, height: 24, flexShrink: 0, borderRadius: '50%', border: `2px solid ${checked ? c.primary : c.text.muted}`, background: checked ? c.primary : 'transparent', color: c.text.onPrimary, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, padding: 0, animation: checked ? 'pearlist-pop 240ms ease' : 'none' }}>{checked ? <Check size={15} weight='bold' /> : null}</button>
       <button onClick={() => onOpen(item)} style={{ flex: 1, minWidth: 0, textAlign: 'left', background: 'none', border: 'none', cursor: 'pointer', padding: 0, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}>
         <span style={{ display: 'flex', alignItems: 'center', gap: sp.sm, maxWidth: '100%' }}>
-          <span style={{ position: 'relative', color: checked ? c.text.muted : c.text.primary, fontSize: 16, fontWeight: 300, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          <span style={{ position: 'relative', zIndex: 0, color: c.text.primary, fontSize: 16, fontWeight: 300, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {item.text}
-            <span style={{ position: 'absolute', left: 0, right: 0, top: '52%', height: 2, background: c.primary, borderRadius: 2, transformOrigin: 'left', transform: checked ? 'scaleX(1)' : 'scaleX(0)', transition: 'transform 220ms cubic-bezier(0.32,0.72,0,1)' }} />
+            <span style={{ position: 'absolute', zIndex: -1, left: 0, right: 0, top: '52%', height: 1, background: c.primary, borderRadius: 2, transformOrigin: 'left', transform: checked ? 'scaleX(1)' : 'scaleX(0)', transition: 'transform 220ms cubic-bezier(0.32,0.72,0,1)' }} />
           </span>
           {item.qty > 1 ? <span style={{ fontFamily: MONO, fontSize: 12, color: c.text.secondary, background: c.surface.elevated, borderRadius: r.sm, padding: '1px 6px', flexShrink: 0 }}>×{item.qty}</span> : null}
         </span>
@@ -4870,23 +4871,6 @@ function ListCompleteSheet ({ open, listName, onDeleteChecked, onDelete, onKeep,
   )
 }
 
-
-// One plain line under the "Connect Anywhere" row saying whether the relay has
-// actually been needed. The counters reset when the app restarts, and they only
-// climb on the phone that ACCEPTED a relayed connection, so "none so far" on one
-// device is not proof that neither device relayed. See relay:stats.
-function relaySummary (s, on) {
-  if (!on) return 'Off. Your phones sync only when they can connect directly.'
-  const { successes = 0, attempts = 0 } = s.relaying || {}
-  const dials = s.relayDials || 0
-  // The code stays in the text on purpose: a user copying this line into an email
-  // tells us exactly which direct attempt failed.
-  const why = s.lastDirectFailure ? ` Last direct try failed (${s.lastDirectFailure.code}).` : ''
-  if (successes > 0) return `Used for ${successes} connection${successes > 1 ? 's' : ''} since PearList started.${why}`
-  if (dials > 0) return `Asked the relay ${dials} time${dials > 1 ? 's' : ''} since PearList started.${why}`
-  if (attempts > 0) return `Tried ${attempts} time${attempts > 1 ? 's' : ''} since PearList started, but never connected.${why}`
-  return `On. Not needed yet, every connection has been direct.${why}`
-}
 
 // MODULE SCOPE ON PURPOSE. These were defined inside ProfileView, which gave them
 // a new component identity on every render - so React unmounted and rebuilt the

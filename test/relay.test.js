@@ -180,6 +180,7 @@ test('relayingDht: a peer that was never reached, or a dial that opened, does no
     w.connect(KEY, {})
     assert.deepEqual(calls[1].opts, {}, code)
     assert.equal(relay.lastDirectFailure(), null)
+    assert.equal(relay.lastFailedDial()?.code, code === 'PEER_CONNECTION_FAILED' ? code : undefined)
   }
   const calls = []
   const dht = { randomized: false, connect (key, opts) { const s = new EventEmitter(); calls.push({ opts, s }); return s } }
