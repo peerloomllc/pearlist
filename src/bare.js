@@ -107,7 +107,11 @@ const engine = createGroupEngine({
   // which is fine: only outbound dials pick a relay.
   createSwarm: ({ keyPair }) => {
     relay.hydrate(engine.localDb).catch(() => {})
-    const swarm = new Hyperswarm({ keyPair, relayThrough: relay.swarmRelayThrough })
+    // Hyperswarm's own waits between tries, but 1.5 s after the first instead of 5.
+    // Two phones that need the relay always fail one direct try first, and the old
+    // wait was most of the 14 s they took to sync after opening (2026-12-19).
+    const backoffs = [1000, 1500, 15000, 10 * 60 * 1000]
+    const swarm = new Hyperswarm({ keyPair, relayThrough: relay.swarmRelayThrough, backoffs })
     swarm.dht = relay.relayingDht(swarm.dht)
     return swarm
   },
@@ -115,6 +119,8 @@ const engine = createGroupEngine({
 _engine = engine
 
 engine.start()
+
+if (Bare.platform === 'ios') require('./iosSleep').sleepWithApp(Bare, () => engine.swarm, { log: mark })
 
 // Blind seeder backup (src/seeders.js). Started once the engine has its swarm,
 // which arrives with `init`. It stays idle until this device pairs with a seeder
