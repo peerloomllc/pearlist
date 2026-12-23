@@ -25,6 +25,8 @@ import { syncTrouble } from '../syncStatus.js'
 import { itemPresets, dailyPresets, describeWhen, stepDays, stepMinutes, defaultExact } from '../reminderPresets.js'
 import { nextOccurrence, scheduleOf } from '../repeatTime.js'
 import { groupByReminder } from '../reminderGroups.js'
+import { whatsNew, boldParts } from './whatsNew.js'
+import RELEASE_NOTES from '../../whats-new.json'
 import { ShareNetwork, Trash, Link, CaretRight, CaretLeft, CaretDown, X, Check, Plus, Minus, DotsThree, DotsSixVertical, ShoppingCart, Broom, ListChecks, ListBullets, Note, Lightning, CheckCircle, ArrowSquareOut, Info, GearSix, House, Sparkle, BellRinging, ArrowsClockwise, DeviceMobile, UsersThree, UserMinus, SignOut, PencilSimple, Palette, Broadcast, Archive, Camera, Image as ImageIcon, SquaresFour, Rows, PushPin, Tag } from '@phosphor-icons/react'
 
 // Single-sourced from app.json's expo.version: scripts/build-ui.mjs substitutes
@@ -923,6 +925,60 @@ function DonationReminderModal ({ open, onDonate, onDismiss }) {
         <Button onClick={onDonate}>Donate</Button>
         <Button variant='secondary' onClick={onDismiss} style={{ marginTop: sp.sm }}>Maybe later</Button>
         <button onClick={onDismiss} style={{ marginTop: sp.md, background: 'none', border: 'none', color: c.text.muted, fontSize: 14, cursor: 'pointer' }}>Already donated ✓</button>
+      </div>
+    </div>
+  )
+}
+
+// What's new (../proposals/2026-12-22-whats-new.md in the suite folder): the
+// notes since the last version this phone saw, once after an update, and every
+// version from About. whats-new.json is written by scripts/release.sh,
+// whatsNew.js decides what to show.
+const WHATS_NEW_KEY = 'pearlist:whatsNewSeen'
+function readWhatsNew () {
+  if (isMock || SCREENSHOT_SCENE) return null
+  try {
+    const seen = localStorage.getItem(WHATS_NEW_KEY)
+    const next = whatsNew(RELEASE_NOTES, { version: APP_VERSION, seen, used: hasFinishedFirstRun() })
+    if (!next.sections && next.seen) localStorage.setItem(WHATS_NEW_KEY, next.seen)
+    return next.sections
+  } catch { return null }
+}
+
+function NoteSections ({ sections }) {
+  return sections.map((s) => (
+    <div key={s.title}>
+      <h3 style={{ fontSize: 16, fontWeight: 400, textAlign: 'center', margin: `${sp.md}px 0 ${sp.sm}px`, color: c.primary }}>{s.title}</h3>
+      <ul style={{ margin: 0, paddingLeft: 20, color: c.text.secondary, fontSize: 14, fontWeight: 300, lineHeight: 1.5 }}>
+        {s.items.map((item, i) => (
+          <li key={i} style={{ marginBottom: sp.sm }}>
+            {boldParts(item).map((p, j) => p.bold ? <span key={j} style={{ color: c.text.primary, fontWeight: 400 }}>{p.text}</span> : p.text)}
+          </li>
+        ))}
+      </ul>
+    </div>
+  ))
+}
+
+function WhatsNewModal ({ sections, all = false, onClose }) {
+  useBackLayer(true, onClose)
+  // Seen once it is on screen.
+  useEffect(() => { try { localStorage.setItem(WHATS_NEW_KEY, APP_VERSION) } catch {} }, [])
+  return (
+    <div onClick={(e) => { if (e.target === e.currentTarget) onClose() }} style={{ position: 'fixed', inset: 0, zIndex: 110, background: 'rgba(0,0,0,0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: sp.xl }}>
+      <div role='dialog' aria-label="What's new in PearList" style={{ background: c.surface.card, borderRadius: r.xl, padding: sp.xl, maxWidth: 360, width: '100%', maxHeight: '80vh', display: 'flex', flexDirection: 'column' }}>
+        <h2 style={{ fontSize: 20, fontWeight: 400, margin: 0, textAlign: 'center', color: c.text.primary }}>What's new in PearList</h2>
+        <div style={{ overflowY: 'auto', minHeight: 0, margin: `${sp.sm}px 0 ${sp.lg}px` }}>
+          {all
+            ? RELEASE_NOTES.map((e) => (
+              <div key={e.version} style={{ marginBottom: sp.lg }}>
+                <h3 style={{ fontSize: 18, fontWeight: 400, textAlign: 'center', margin: `${sp.md}px 0 0`, color: c.text.primary }}>{e.version}</h3>
+                <NoteSections sections={e.sections} />
+              </div>
+            ))
+            : <NoteSections sections={sections} />}
+        </div>
+        <Button onClick={onClose}>OK</Button>
       </div>
     </div>
   )
@@ -1902,6 +1958,7 @@ export default function App () {
   const [view, setView] = useState(null) // full-screen: 'profile' | 'about'
   const [profile, setProfile] = useState(null)
   const [donateReminder, setDonateReminder] = useState(false)
+  const [newNotes, setNewNotes] = useState(readWhatsNew) // the notes to show after an update, or null
   const [lnDetected, setLnDetected] = useState(false) // does the device have a Lightning wallet (drives the donation sheet)
   const [members, setMembers] = useState([])
   const [removedMembers, setRemovedMembers] = useState([]) // evicted; the owner can add them back
@@ -3473,7 +3530,9 @@ export default function App () {
         onDeleteCrew={async (g) => { await call('crew:delete', { groupId: gid, crewId: g.id }); await loadMembers(gid, selfPubkey) }} />
       <DeleteSpaceSheet open={sheet === 'deleteSpace'} onClose={() => { setSheet(null); setDeleteTarget(null) }} spaceName={deleteTarget?.name} onConfirm={() => deleteSpace(deleteTarget?.groupId)} />
       <LightningWalletModal open={sheet === 'wallet'} detected={lnDetected} onClose={() => setSheet(null)} />
-      <DonationReminderModal open={donateReminder} onDismiss={() => setDonateReminder(false)} onDonate={() => { setDonateReminder(false); goTab('about') }} />
+      {/* Not over anything else that is open: it waits. */}
+      {newNotes && phase === 'home' && !showTour && !sheet && !view && !openListId && !viewPhoto && !listPicker && <WhatsNewModal sections={newNotes} onClose={() => setNewNotes(null)} />}
+      <DonationReminderModal open={donateReminder && !newNotes} onDismiss={() => setDonateReminder(false)} onDonate={() => { setDonateReminder(false); goTab('about') }} />
       <GuidedTour open={showTour} onDone={dismissTour} />
       <ConfirmHost />
       {/* The live row, not the snapshot taken on tap, so a photo a housemate
@@ -5478,6 +5537,7 @@ function ProfileView ({ profile, theme, onTheme, autoCollapse, onAutoCollapse, s
 
 function AboutView ({ onWallet }) {
   const [section, setSection] = useState(null)
+  const [allNotes, setAllNotes] = useState(false)
   const toggle = (id) => setSection((s) => s === id ? null : id)
   // BTC is a chooser, not an auto-fire: always open the sheet, passing whether a
   // Lightning wallet is installed so it can offer the one-tap hand-off. On iOS the
@@ -5527,7 +5587,10 @@ function AboutView ({ onWallet }) {
         </div>
       </Collapsible>
 
-      <p style={{ textAlign: 'center', color: c.text.muted, fontSize: 13, marginTop: sp.lg }}>v{APP_VERSION}</p>
+      <p style={{ textAlign: 'center', color: c.text.muted, fontSize: 13, marginTop: sp.lg }}>
+        v{APP_VERSION} · <button onClick={() => setAllNotes(true)} style={{ background: 'none', border: 'none', padding: '8px 4px', color: c.primary, fontSize: 13, fontFamily: FONT, cursor: 'pointer' }}>What's new</button>
+      </p>
+      {allNotes ? <WhatsNewModal all onClose={() => setAllNotes(false)} /> : null}
     </FullScreen>
   )
 }

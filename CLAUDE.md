@@ -45,6 +45,10 @@ Do not merge red. See Constitution §5.
 
 ## Conventions
 
+- **What's new pop-up:** `whats-new.json` holds the last ten versions' notes. `scripts/release.sh`
+  writes it in step 1b, before the builds. `src/ui/whatsNew.js` is a copy of
+  `../peerloom-release/whats-new/whatsNew.js` (`copy.sh` there), so never edit it here. The
+  version seen is kept on the phone in localStorage (`pearlist:whatsNewSeen`).
 - Feature branches always, no direct-to-master.
 - T2/T3 changes get a proposal in `proposals/`. Wire-protocol or pairing changes
   are T3.
