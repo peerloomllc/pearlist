@@ -1,0 +1,205 @@
+[
+  {
+    "version": "1.1.24",
+    "sections": [
+      {
+        "title": "Improvements",
+        "items": [
+          "**Crossed-out items are easier to read.** The text now stays bright with a thinner line behind it, so it's simple to find and uncheck things on a list you use again",
+          "**A clearer Connect Anywhere line.** Settings now tells you whether another device is really connected right now, and what went wrong if it couldn't connect"
+        ]
+      },
+      {
+        "title": "Bug fixes",
+        "items": [
+          "**Faster syncing when you reopen PearList on iPhone.** iOS was shutting the app down about 30 seconds after you left it, so it had to start over each time. It now picks up where it left off and reconnects sooner",
+          "**Quicker connections away from home.** When two phones can't connect directly, such as on mobile data, PearList now switches to the relay sooner"
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.1.23",
+    "sections": [
+      {
+        "title": "Bug fixes",
+        "items": [
+          "Changing who an item is assigned to while also editing its repeat schedule, reminder or aisle now saves all of those changes together.",
+          "Switching directly between two notes can no longer overwrite the new note with unsaved text from the previous one.",
+          "Copy link on invite and device-pairing sheets now copies reliably to the clipboard instead of saying \"Copied\" when it failed.",
+          "Undoing a deleted or cleared item now restores its aisle, reminder and repeat schedule, and failed item taps now roll back and show an error.",
+          "Android Back now closes confirmation dialogs, the guided tour and nested sheets properly, and danger buttons are easier to read in light mode.",
+          "Recurring chore completion notifications now fire on every cycle instead of stopping after the first time.",
+          "Reminders inside deleted lists no longer keep firing, and custom repeat schedules (\"every N days\" or chosen weekdays) now group into the right reminder buckets.",
+          "Broken spaces that fail to open can now be left and removed, and backups now preserve blank lines in notes without duplicating shared chores.",
+          "Tightened member identity checks so device proofs are bound to each device's own key.",
+          "Improved startup stability, emoji/non-English text handling, notification toggle reliability and device-pairing discovery."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.1.22",
+    "sections": [
+      {
+        "title": "New features",
+        "items": [
+          "Give one chore to several people at once. Everyone gets their own copy to tick off, so when one person finishes, it stays on the list for the others.",
+          "Each person gets their own reminders and their own repeat schedule for a shared chore.",
+          "A shared chore shows up once on your lists with everyone's picture next to it. Tap it to see who has done it, and tick it off for someone else if you need to.",
+          "Change a shared chore's name, repeat, reminder, category or photo once and it updates for everyone. Delete it once and it is gone for everyone.",
+          "Save groups like \"The kids\" in the list's settings, then pick the group to assign a chore to everyone in it. Only the list's owner can create or change groups."
+        ]
+      },
+      {
+        "title": "Bug fixes",
+        "items": [
+          "Fixed a rare problem where the app could get stuck in the background and drain the battery after it closed."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.1.21",
+    "sections": [
+      {
+        "title": "Improvements",
+        "items": [
+          "Joining a shared list is much faster. If the other person's phone isn't found straight away, PearList keeps looking instead of waiting up to 10 minutes.",
+          "Connections are more reliable on tricky networks. If a direct connection fails for any reason, PearList switches to the relay, and Settings now shows why.",
+          "Opening a list invite while PearList is already open now goes straight to joining without reloading the app.",
+          "A newly linked phone now gets your full list history, not just new changes."
+        ]
+      },
+      {
+        "title": "Bug fixes",
+        "items": [
+          "Removing one of your devices no longer risks leaving a newly linked phone behind."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.1.20",
+    "sections": [
+      {
+        "title": "New features",
+        "items": [
+          "More ways to repeat a chore: every few days, weeks or months (for example, bins every other week), or on certain days of the week (for example, Monday, Wednesday and Friday).",
+          "Reminders for repeating items follow the new schedules, ringing only on the days you picked."
+        ]
+      },
+      {
+        "title": "Improvements",
+        "items": [
+          "A tidier Settings page: the options you change most are at the top, and related settings are grouped together.",
+          "Opening a section in Settings now closes the one you had open, so the page stays short.",
+          "Choosing a theme is now one simple Phone, Light or Dark choice.",
+          "Shorter, clearer explanations throughout Settings.",
+          "Waiting to connect to a new space now shows a calm loading spinner instead of an orange warning."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.1.19",
+    "sections": [
+      {
+        "title": "New features",
+        "items": [
+          "Your Lists page now shows your lists and notes as cards in two columns. You can switch back to rows with the switch above them.",
+          "Give any list or note a color and pin it to the top. Everyone in the space sees the same colors and pins.",
+          "Add labels to lists and notes, then tap a label at the top of the Lists page to show only what has it.",
+          "Notes can now hold up to 10 photos. Note cards show the photo, or small thumbnails when there are several.",
+          "Share into PearList from other apps. Send a web page, some text or photos from the share menu, then choose to make a new note, add to the end of a note or add it to a list. Works on Android and iPhone.",
+          "Links in notes are now tappable and open in your browser. List items with a link in their name or note get a link button too.",
+          "New \"Match phone\" setting under Appearance, so PearList switches between light and dark along with your phone."
+        ]
+      },
+      {
+        "title": "Improvements",
+        "items": [
+          "Ticked items now move to the bottom of the list. You can turn this off in Settings under Lists & aisles.",
+          "The \"All done\" pop-up can now be turned off, either in Settings or with \"Don't show this again\" on the pop-up."
+        ]
+      },
+      {
+        "title": "Bug fixes",
+        "items": [
+          "The status bar at the top of the screen is readable again in light mode.",
+          "On iPhone, the keyboard now matches PearList's theme."
+        ]
+      },
+      {
+        "title": "Privacy",
+        "items": [
+          "The Android app no longer includes Google's Firebase or Google Play's install tracking, and it no longer asks for permissions it never used (drawing over other apps, storage and microphone)."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.1.18",
+    "sections": [
+      {
+        "title": "Bug fixes",
+        "items": [
+          "Long notes on an item now cut off neatly with \"...\" instead of running off the edge of the screen in lists with sections or aisles."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.1.17",
+    "sections": [
+      {
+        "title": "New features",
+        "items": [
+          "Group by reminder. Sort a list into Today, This week, This month, Later and No reminder, so you can see what's coming up. Overdue items show under Today. It's a per-list setting, and each device keeps its own.",
+          "Clear checked items in one tap. When you finish a list, the \"All done\" screen now lets you delete just the checked items and keep the list."
+        ]
+      },
+      {
+        "title": "Bug fixes",
+        "items": [
+          "Pop-up notices no longer cover the Spaces menu at the top of the screen."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.1.16",
+    "sections": [
+      {
+        "title": "New features",
+        "items": [
+          "You can now skip the \"How many?\" question when adding groceries. Turn off \"Ask how many\" in Settings > Lists & aisles and items go straight onto your list as one. You can still tap an item later to change the number."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "1.1.15",
+    "sections": [
+      {
+        "title": "New features",
+        "items": [
+          "Clear out checked items in one tap. Open a list's menu and choose \"Delete checked items\" to remove everything that's been ticked off. Checked items still stay on the list until you clear them, so everyone can see what's done."
+        ]
+      },
+      {
+        "title": "Improvements",
+        "items": [
+          "Closing sheets is easier. Swipe any pop-up sheet down to close it, or tap the new X in its top corner."
+        ]
+      },
+      {
+        "title": "Bug fixes",
+        "items": [
+          "On newer Android phones, the keyboard no longer covers the box you're typing in.",
+          "Fixed a rare problem that could stop the app from working properly after it saved your changes."
+        ]
+      }
+    ]
+  }
+]
