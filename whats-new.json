@@ -1,5 +1,22 @@
 [
   {
+    "version": "1.1.25",
+    "sections": [
+      {
+        "title": "New features",
+        "items": [
+          "After an update, PearList now shows you what's new. You can read it again any time under About."
+        ]
+      },
+      {
+        "title": "Improvements",
+        "items": [
+          "Updated the part that stores and syncs your lists, with fixes that make shared lists more dependable."
+        ]
+      }
+    ]
+  },
+  {
     "version": "1.1.24",
     "sections": [
       {
@@ -174,30 +191,6 @@
         "title": "New features",
         "items": [
           "You can now skip the \"How many?\" question when adding groceries. Turn off \"Ask how many\" in Settings > Lists & aisles and items go straight onto your list as one. You can still tap an item later to change the number."
-        ]
-      }
-    ]
-  },
-  {
-    "version": "1.1.15",
-    "sections": [
-      {
-        "title": "New features",
-        "items": [
-          "Clear out checked items in one tap. Open a list's menu and choose \"Delete checked items\" to remove everything that's been ticked off. Checked items still stay on the list until you clear them, so everyone can see what's done."
-        ]
-      },
-      {
-        "title": "Improvements",
-        "items": [
-          "Closing sheets is easier. Swipe any pop-up sheet down to close it, or tap the new X in its top corner."
-        ]
-      },
-      {
-        "title": "Bug fixes",
-        "items": [
-          "On newer Android phones, the keyboard no longer covers the box you're typing in.",
-          "Fixed a rare problem that could stop the app from working properly after it saved your changes."
         ]
       }
     ]
