@@ -2475,7 +2475,7 @@ export default function App () {
 
   // The shell forwards a hardware back press as a 'back' event when canBack was
   // true; close the top-most layer (registered once, reads latest via navRef).
-  useEffect(() => on('back', () => {
+  const goBack = () => {
     const n = navRef.current
     // The photo viewer sits above everything, including the item sheet it may
     // have been opened from, so it closes first.
@@ -2486,8 +2486,36 @@ export default function App () {
     else if (n.sheet) { setSheet(null); setDeleteTarget(null) }
     else if (n.view) setView(null)
     else if (n.openListId) setOpenListId(null)
+  }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [])
+  useEffect(() => on('back', goBack), [])
+
+  // iPhone has no system back gesture for a WebView: a swipe right that starts at
+  // the left edge does what Android's back does.
+  useEffect(() => {
+    if (!isIOS()) return
+    let start = null
+    const onStart = (e) => {
+      const t = e.touches[0]
+      start = e.touches.length === 1 && t.clientX <= 24 ? { x: t.clientX, y: t.clientY } : null
+    }
+    const onEnd = (e) => {
+      const t = e.changedTouches[0]
+      const dx = start ? t.clientX - start.x : 0
+      if (dx > 70 && dx > 2 * Math.abs(t.clientY - start.y)) goBack()
+      start = null
+    }
+    const onCancel = () => { start = null }
+    document.addEventListener('touchstart', onStart, { passive: true, capture: true })
+    document.addEventListener('touchend', onEnd, { capture: true })
+    document.addEventListener('touchcancel', onCancel, { capture: true })
+    return () => {
+      document.removeEventListener('touchstart', onStart, { capture: true })
+      document.removeEventListener('touchend', onEnd, { capture: true })
+      document.removeEventListener('touchcancel', onCancel, { capture: true })
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // Auto-dismiss the transient banner.
   useEffect(() => {
