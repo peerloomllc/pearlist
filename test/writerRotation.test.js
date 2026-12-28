@@ -187,7 +187,7 @@ test('rotation is PERSISTENT - the same name yields the same key after a store r
   assert.equal(second, first, 'the recorded name resolves to the same key across launches')
 })
 
-test('device-link rotates on a RE-pair, defers the reconnect, and re-applies on open', () => {
+test('device-link rotates on every link, defers the reconnect, and re-applies on open', () => {
   const src = fs.readFileSync(
     path.join(__dirname, '../../peerloom-device-link/src/personal.js'), 'utf8')
 
@@ -202,18 +202,12 @@ test('device-link rotates on a RE-pair, defers the reconnect, and re-applies on 
   assert.ok(openBody.indexOf('applyRotatedLocal') < openBody.indexOf('joinPersonalSwarm'),
     'rotation is applied BEFORE the swarm join and the deviceMeta seed')
 
-  // Rotates when re-pairing, because the denylist row may not have replicated yet
-  // and checking would be a race.
-  assert.match(src, /const rejoining = !!\(prevBoot && prevBoot\.key === parsed\.personalBaseKey\)/)
-  // Assert the PROPERTY, not one exact line. The first version of this pinned
-  // `if (rejoining) { await rotateLocalWriter({ reconnect: false })` verbatim and
-  // broke the moment that grew a try/catch - a legitimate improvement, flagged as a
-  // failure. Same trap as the stale-comment test in deviceRoster.test.js: an
-  // over-specific source pin costs more than it protects.
-  const rejoinAt = src.indexOf('if (rejoining)')
-  assert.ok(rejoinAt > 0, 'the re-pair branch exists')
-  const rejoinBlock = src.slice(rejoinAt, rejoinAt + 700)
-  assert.match(rejoinBlock, /rotateLocalWriter\(\{ reconnect: false \}\)/,
+  // Rotates on every link (device-link 0.4.3): neither a removal nor lost entries
+  // can be checked for at this point.
+  const grantedAt = src.indexOf('async function handleGranted')
+  const grantedBody = src.slice(grantedAt, src.indexOf('async function handleComplete'))
+  assert.ok(grantedAt > 0 && grantedBody.length > 0, 'the granted handler exists')
+  assert.match(grantedBody, /rotateLocalWriter\(\{ reconnect: false \}\)/,
     'rotates mid-handshake WITHOUT dropping the connection the reply goes out on')
 
   // ...and the deferred reconnect actually happens.
