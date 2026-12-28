@@ -460,12 +460,26 @@ function BottomSheet ({ open, onClose, title, children, z = 100 }) {
       el.removeEventListener('touchcancel', onEnd)
     }
   }, [render])
+  // With the keyboard open the page does not get smaller, it moves up, and the
+  // top of a tall sheet ends up off the screen. Fit the part still shown.
+  const [area, setArea] = useState(null)
+  useEffect(() => {
+    const vv = window.visualViewport
+    if (!vv) return
+    const fit = () => setArea(document.documentElement.clientHeight - vv.height > 100 ? { top: vv.offsetTop, height: vv.height } : null)
+    vv.addEventListener('resize', fit)
+    vv.addEventListener('scroll', fit)
+    return () => { vv.removeEventListener('resize', fit); vv.removeEventListener('scroll', fit) }
+  }, [])
+  useEffect(() => { if (area) document.activeElement?.scrollIntoView({ block: 'nearest' }) }, [area?.height])
   if (!render) return null
   return (
-    <div onClick={onClose} style={{ position: 'fixed', inset: 0, zIndex: z, background: shown ? 'rgba(0,0,0,0.55)' : 'rgba(0,0,0,0)', transition: 'background 280ms ease', display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }}>
-      <div ref={sheetRef} onClick={(e) => e.stopPropagation()} style={{ position: 'relative', width: '100%', maxWidth: 600, background: c.surface.card, borderRadius: `${r.sheet}px ${r.sheet}px 0 0`, maxHeight: '85dvh', overflowY: 'auto', overscrollBehavior: 'contain', transform: shown ? 'translateY(0)' : 'translateY(100%)', transition: SHEET_EASE, padding: `${sp.sm}px ${sp.lg}px calc(var(--pear-safe-bottom) + ${sp.xl}px)` }}>
+    <div onClick={onClose} style={{ position: 'fixed', left: 0, right: 0, top: area ? area.top : 0, height: area ? area.height : '100%', zIndex: z, background: shown ? 'rgba(0,0,0,0.55)' : 'rgba(0,0,0,0)', transition: 'background 280ms ease', display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }}>
+      <div ref={sheetRef} onClick={(e) => e.stopPropagation()} style={{ position: 'relative', width: '100%', maxWidth: 600, background: c.surface.card, borderRadius: `${r.sheet}px ${r.sheet}px 0 0`, maxHeight: area ? 'calc(100% - var(--pear-safe-top))' : '85dvh', overflowY: 'auto', overscrollBehavior: 'contain', transform: shown ? 'translateY(0)' : 'translateY(100%)', transition: SHEET_EASE, padding: `${sp.sm}px ${sp.lg}px ${area ? `${sp.xl}px` : `calc(var(--pear-safe-bottom) + ${sp.xl}px)`}` }}>
+        <div style={{ position: 'sticky', top: sp.sm, height: 0, zIndex: 1 }}>
+          <IconButton label='Close' onClick={onClose} style={{ position: 'absolute', top: sp.xs - sp.sm, right: sp.xs - sp.lg, color: c.text.muted, background: c.surface.card, borderRadius: r.full }}><X size={20} weight='regular' /></IconButton>
+        </div>
         <div style={{ width: 36, height: 4, borderRadius: 2, background: c.text.muted, margin: '6px auto 14px' }} />
-        <IconButton label='Close' onClick={onClose} style={{ position: 'absolute', top: sp.xs, right: sp.xs, color: c.text.muted }}><X size={20} weight='regular' /></IconButton>
         {title ? <h2 style={{ textAlign: 'center', fontSize: 17, fontWeight: 400, margin: `0 0 ${sp.base}px`, padding: '0 32px', color: c.text.primary }}>{title}</h2> : null}
         {children}
       </div>
