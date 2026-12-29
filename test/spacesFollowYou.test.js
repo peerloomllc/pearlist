@@ -62,8 +62,8 @@ test('leaving retracts the record, so it cannot mirror itself back', () => {
   // button that undoes itself is worse than no sync at all.
   assert.match(body, /delSpaceRecord/, 'leave deletes the shared record')
   const del = body.indexOf('delSpaceRecord')
-  const local = body.indexOf("localDb.del('groups:joined:")
-  assert.ok(del < local, 'and does it BEFORE forgetting locally, not after')
+  const local = body.indexOf('dropSpace(')
+  assert.ok(local > del, 'and does it BEFORE forgetting locally, not after')
 })
 
 test('an arriving record is acted on OFF the personal base apply loop', () => {

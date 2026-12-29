@@ -8,7 +8,8 @@ import { colors as c, spacing as sp, radius as r, FONT, MONO, setTheme, loadThem
 import { APP_ICON } from './appIcon.js'
 import aisles from '../aisles.js'
 import { sortNoteRows, splitLines, joinLines } from '../noteText.js'
-import { splitLinks, firstLink } from '../links.js'
+import { splitLinks, firstLink, siteName } from '../links.js'
+import { movingPicture } from './pictureData.js'
 import { nextCollapseState } from '../autoCollapse.js'
 import { shouldClear } from '../clearOnChecked.js'
 import { checkedLast } from '../checkedLast.js'
@@ -21,7 +22,7 @@ import { problem, terminated } from '../userText.js'
 import { isMyRow, isMine, myDeviceKeys } from '../selfKeys.js'
 import { collapseCrews, crewOf } from '../crews.js'
 import { deviceRemovalMessage } from '../removalText.js'
-import { syncTrouble } from '../syncStatus.js'
+import { syncTrouble, onlyOnThisPhone } from '../syncStatus.js'
 import { itemPresets, dailyPresets, describeWhen, stepDays, stepMinutes, defaultExact } from '../reminderPresets.js'
 import { nextOccurrence, scheduleOf } from '../repeatTime.js'
 import { groupByReminder } from '../reminderGroups.js'
@@ -152,6 +153,14 @@ function compressToAvatar (dataUrl, max = 256, quality = 0.82) {
     img.onerror = reject
     img.src = dataUrl
   })
+}
+
+// A GIF or animated WebP without its hidden data, or null for a picture that does not
+// move. That one is redrawn (compressToAvatar), which leaves hidden data out too.
+async function animatedAvatar (file) {
+  if (file.type !== 'image/gif' && file.type !== 'image/webp') return null
+  const moving = movingPicture(new Uint8Array(await file.arrayBuffer()))
+  return moving && new Blob([moving.bytes], { type: moving.type })
 }
 
 // Opening a picker from a WebView <input type="file"> takes us to another app, and
@@ -322,6 +331,31 @@ function BackendDown ({ reason }) {
         {detail}
       </div>
       <Button variant="secondary" onClick={copyDetail} data-haptic="success">{copied ? 'Copied' : 'Copy the details'}</Button>
+    </div>
+  )
+}
+
+// The data came from another phone, with a phone-to-phone move or a backup. Two phones
+// writing as the same one would damage a shared list, so core does not open a copy
+// (DEVICE_FILE). Starting on this phone sets it aside, nothing is deleted.
+function CopiedData ({ onStart }) {
+  const [busy, setBusy] = useState(false)
+  const start = (openCopy) => async () => {
+    setBusy(true)
+    try { await onStart(openCopy) } catch (e) { alert(problem('Could not start', e)); setBusy(false) }
+  }
+  const line = { fontSize: 15, lineHeight: 1.5, color: c.text.secondary }
+  return (
+    <div style={{ minHeight: '100dvh', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: sp.lg, padding: sp.xl, textAlign: 'center' }}>
+      <div style={{ fontSize: 20, fontWeight: 500, color: c.text.primary }}>Your PearList data was copied from another phone</div>
+      <div style={line}>To keep your lists safe, this phone needs to start on its own. The copied data is kept on this phone, nothing is deleted.</div>
+      <div style={line}>
+        To get your lists here, open PearList on the old phone. Invite this phone to your spaces there, or save a copy in Settings under Backup &amp; storage and open it here. Someone who shares your spaces can invite this phone too.
+      </div>
+      <div>
+        <Button disabled={busy} style={{ opacity: busy ? 0.6 : 1 }} onClick={start(false)}>Start on this phone</Button>
+        <Button variant='secondary' disabled={busy} style={{ marginTop: sp.sm, opacity: busy ? 0.6 : 1 }} onClick={start(true)}>Open a saved copy</Button>
+      </div>
     </div>
   )
 }
@@ -1082,6 +1116,8 @@ function ItemRow ({ item, groupId, members, onToggle, onOpen, onPhoto, dragHandl
           {item.qty > 1 ? <span style={{ fontFamily: MONO, fontSize: 12, color: c.text.secondary, background: c.surface.elevated, borderRadius: r.sm, padding: '1px 6px', flexShrink: 0 }}>×{item.qty}</span> : null}
         </span>
         {item.note ? <span style={{ color: c.text.muted, fontSize: 13, fontWeight: 300, lineHeight: 1.3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '100%' }}>{item.note}</span> : null}
+        {/* A link typed into the text can be read there. The link field cannot. */}
+        {item.url ? <span style={{ color: c.text.muted, fontSize: 13, fontWeight: 300, lineHeight: 1.3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '100%' }}>{siteName(item.url)}</span> : null}
         {item.crewRows ? <span style={{ color: c.text.muted, fontSize: 13, fontWeight: 300 }}>{`${item.crewDone} of ${item.crewRows.length} done`}</span> : null}
       </button>
       {item.photo ? <PhotoThumb groupId={groupId} item={item} onClick={() => onPhoto?.(item)} /> : null}
@@ -1732,11 +1768,11 @@ function NameSetup ({ profile, onDone, onLink }) {
   async function onPickFile (e) {
     const file = e.target.files?.[0]; e.target.value = ''
     if (!file) return
-    const animated = file.type === 'image/gif' || file.type === 'image/webp'
     try {
+      const animated = await animatedAvatar(file)
       if (animated) {
-        if (file.size > AVATAR_MAX_BYTES) { alert(`That image is too large. Keep it under ${Math.round(AVATAR_MAX_BYTES / 1024 / 1024)} MB.`); return }
-        setAvatar(await readFileDataUrl(file))
+        if (animated.size > AVATAR_MAX_BYTES) { alert(`That image is too large. Keep it under ${Math.round(AVATAR_MAX_BYTES / 1024 / 1024)} MB.`); return }
+        setAvatar(await readFileDataUrl(animated))
       } else {
         setAvatar(await compressToAvatar(await readFileDataUrl(file)))
       }
@@ -1931,7 +1967,25 @@ function SyncBanner ({ status, retried = false, busy = false, onAction }) {
   )
 }
 
-export default function App () {
+// Said once to someone who uses PearList alone (onlyOnThisPhone in ../syncStatus.js).
+const ONLY_HERE_KEY = 'pearlist:onlyHereSeen'
+function OnlyHereNote ({ onSave, onClose }) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, padding: `${sp.md}px ${sp.base}px`, borderBottom: `1px solid ${c.divider}`, background: c.surface.input }}>
+      <span style={{ color: c.text.primary, fontSize: 14, fontWeight: 400 }}>These lists are only on this phone</span>
+      <span style={{ color: c.text.secondary, fontSize: 13, lineHeight: 1.45 }}>If it is lost or broken, they are gone. Save a copy now and then, and always before you reset this phone.</span>
+      <span style={{ display: 'flex', gap: sp.sm, marginTop: sp.sm }}>
+        <button onClick={onSave} style={{ ...BACKUP_BTN, border: `1px solid ${c.text.muted}`, background: c.surface.elevated, color: c.text.primary, cursor: 'pointer' }}>Save a copy</button>
+        <button onClick={onClose} style={{ ...BACKUP_BTN, border: 'none', background: 'none', color: c.text.secondary, cursor: 'pointer' }}>Got it</button>
+      </span>
+    </div>
+  )
+}
+
+// "Open a saved copy" on the CopiedData page: the file is asked for after the name.
+let openCopyNext = false
+
+export default function App ({ onStartedOver }) {
   const [phase, setPhase] = useState('loading')
   // The reason the backend never came up, when it never came up. The shell sends
   // it with code BACKEND_DOWN in place of a reply once it has given up on the
@@ -1991,6 +2045,8 @@ export default function App () {
   const [banner, setBanner] = useState(null)     // transient toast (e.g. "Alex joined")
   const [shared, setShared] = useState(null)     // text or pictures shared in from another app
   const [navRequest, setNavRequest] = useState(null) // { groupId, listId } from a notification tap
+  const [seeders, setSeeders] = useState(null)        // for onlyOnThisPhone; null until known
+  const [onlyHereSeen, setOnlyHereSeen] = useState(() => { try { return !!localStorage.getItem(ONLY_HERE_KEY) } catch { return true } })
   const [showTour, setShowTour] = useState(false)     // brief once-only guided tour on first home
   const prevMembersRef = useRef({})              // groupId -> Set(pubkey) for join detection
   const [listPicker, setListPicker] = useState(null) // { listId, current } for assigning a whole list
@@ -2230,10 +2286,15 @@ export default function App () {
       // BACKEND_DOWN is not a failed operation, it is no backend at all: every
       // later call fails the same way, so rendering the app would only show empty
       // lists that are not actually empty. Say what happened instead.
+      if (e?.code === 'DEVICE_FILE') { setPhase('copied-data'); return }
       if (e?.code === 'BACKEND_DOWN') { setBackendError(e.message || 'unknown'); setPhase('backend-down'); return }
       setPhase(hasFinishedFirstRun() ? 'home' : 'onboarding')
     })
   }, [loadSpaces])
+
+  const maybeOnlyHere = !onlyHereSeen && onlyOnThisPhone({ members, lists, seeders: seeders || [] })
+  useEffect(() => { if (maybeOnlyHere) call('seeder:list', {}).then(setSeeders).catch(() => {}) }, [maybeOnlyHere, gid])
+  function closeOnlyHere () { try { localStorage.setItem(ONLY_HERE_KEY, '1') } catch {}; setOnlyHereSeen(true) }
 
   // Remember where we are, so a reload (notably the WebView freeze recovery) can
   // put us back. Written on change rather than on unload: the recovery terminates
@@ -2839,6 +2900,7 @@ export default function App () {
       // Where it went matters as much as that it worked: a file nobody can find
       // again is not a backup.
       setBanner('Saved ' + parts.join(', ') + (saved && saved.where ? ` to ${saved.where}` : ''))
+      return true
     } catch (e) {
       alert(problem('Could not save a copy', e))
     }
@@ -3385,6 +3447,15 @@ export default function App () {
   if (phase === 'backend-down') {
     return <BackendDown reason={backendError} />
   }
+  if (phase === 'copied-data') {
+    return <CopiedData onStart={async (openCopy) => {
+      await call('shell:startOver', {})
+      // The page's own storage may have come along: this phone is new all the same.
+      try { localStorage.removeItem(TOUR_KEY) } catch {}
+      openCopyNext = openCopy
+      onStartedOver()
+    }} />
+  }
   if (phase === 'loading') {
     return <div style={{ minHeight: '100dvh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Spinner size={28} /></div>
   }
@@ -3396,7 +3467,11 @@ export default function App () {
       // would otherwise have nowhere for "I already use PearList" to open.
       return (
         <>
-          <NameSetup profile={profile} onDone={() => call('profile:get', {}).then(setProfile).catch(() => {})}
+          <NameSetup profile={profile} onDone={() => {
+            const openCopy = openCopyNext; openCopyNext = false
+            if (openCopy) dismissTour()
+            call('profile:get', {}).then(setProfile).then(() => openCopy && importBackup()).catch(() => {})
+          }}
             onLink={deviceLinkOn ? () => setSheet('link') : null} />
           <LinkDeviceSheet open={sheet === 'link'} onClose={() => setSheet(null)} onLink={linkThisDevice} />
           <ConfirmHost />
@@ -3510,6 +3585,9 @@ export default function App () {
           />
           <MembersBar members={members} onOpen={() => setSheet('members')} />
           <SyncBanner status={syncStatus} retried={repairRetried} busy={repairing} onAction={repairSpace} />
+          {!onlyHereSeen && onlyOnThisPhone({ members, lists, seeders })
+            ? <OnlyHereNote onSave={async () => { if (await exportBackup()) closeOnlyHere() }} onClose={closeOnlyHere} />
+            : null}
           <div ref={listsScrollRef} style={{ flex: 1, minHeight: 0, overflowY: 'auto', paddingBottom: 80 }}>
             {lists.length === 0
               ? <div style={{ textAlign: 'center', color: c.text.muted, fontSize: 15, padding: `${sp.xxxl}px ${sp.xl}px` }}>
@@ -5411,7 +5489,7 @@ function ProfileView ({ profile, theme, onTheme, autoCollapse, onAutoCollapse, s
     'Daily reminder': "Once a day, at the time you pick, PearList reminds you about lists that still have things left to do. Shopping lists and notes are not counted. It stays quiet on days when everything is done. It arrives even when PearList is closed, and only on this phone.",
     'Replay the tour': "Shows the walkthrough from your first run again.",
     'Photos on this phone': "Photos added to items in your spaces. Each phone keeps its own copy, so a photo shows even when the phone that took it is off. Photos of deleted items or lists, or from a space you left, are removed within the hour. A photo that was replaced or removed is kept for 7 days in case someone's edit brings it back. \"Save a copy\" does not include photos.",
-    'Save a copy': "Saves every space you are in, with all their lists, to one file in a place you pick. Your lists only live on your household's phones, so this file is your copy if one is lost or wiped. It holds the lists only, with no names, members or invites, so it cannot let anyone into your spaces.",
+    'Save a copy': "Saves every space you are in, with all their lists, to one file in a place you pick. Your lists only live on your household's phones, so this file is your copy if one is lost or wiped. Before you reset an old phone, save a copy here or invite the new phone to your spaces. It holds the lists only, with no names, members or invites, so it cannot let anyone into your spaces.",
     'Open a saved copy': "Opens a file from \"Save a copy\" and adds everything in it as new spaces you own. It never changes a space you are already in. Invite your household to the new spaces afterwards.",
     'Your devices': "Pairing signs another phone or tablet in as you, with every space you are in. Only pair a device you own: anyone with the pairing link becomes you.",
     'Link this phone': "Use this on the new phone. Start pairing on a phone you already use, then paste the link it shows here.",
@@ -5424,15 +5502,15 @@ function ProfileView ({ profile, theme, onTheme, autoCollapse, onAutoCollapse, s
   async function onPickFile (e) {
     const file = e.target.files?.[0]; e.target.value = ''
     if (!file) return
-    // GIF / WebP can be animated: store the raw data URL so the motion survives
-    // (re-encoding through a canvas would flatten it to a single frame). Cap the
-    // size since it is stored inline and replicated to every member. Static
-    // images are downscaled + re-encoded to stay tiny.
-    const animated = file.type === 'image/gif' || file.type === 'image/webp'
+    // GIF / WebP can be animated: keep the file, without its hidden data, so the
+    // motion survives (re-encoding through a canvas would flatten it to a single
+    // frame). Cap the size since it is stored inline and replicated to every
+    // member. Static images are downscaled + re-encoded to stay tiny.
     try {
+      const animated = await animatedAvatar(file)
       if (animated) {
-        if (file.size > AVATAR_MAX_BYTES) { alert(`That ${file.type === 'image/gif' ? 'GIF' : 'image'} is too large. Keep it under ${Math.round(AVATAR_MAX_BYTES / 1024 / 1024)} MB to keep the animation.`); return }
-        await commitAvatar(await readFileDataUrl(file))
+        if (animated.size > AVATAR_MAX_BYTES) { alert(`That ${file.type === 'image/gif' ? 'GIF' : 'image'} is too large. Keep it under ${Math.round(AVATAR_MAX_BYTES / 1024 / 1024)} MB to keep the animation.`); return }
+        await commitAvatar(await readFileDataUrl(animated))
       } else {
         await commitAvatar(await compressToAvatar(await readFileDataUrl(file)))
       }

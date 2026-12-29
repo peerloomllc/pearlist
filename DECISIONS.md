@@ -2,6 +2,34 @@
 
 Append-only, newest on top. See Constitution §4.
 
+## 2026-12-29 - Leaving a space removes its data and keys from this phone
+Tier: T2. Proposal approved by Tim 2026-12-29.
+Context: closing a space only stops it. Its cores and its row in localDb's history
+stayed on the phone, while the app says the space is removed.
+Decision: `src/eraseSpace.js`. After the 5 second grace it purges the cores of the
+space, writes localDb's current rows again, clears the older blocks and compacts the
+store. A note in localDb lets the next start finish it if the app closes first.
+Which cores: Autobase marks those with signed content with `referrer`, the space's
+key. The cores of its unsigned view have no mark and are found by their signers or by
+the hash in their manifest. If those stay, joining the same space again does not open
+it: 5 of 5 runs with two real engines failed without that step, 0 of 6 with it.
+Consequences: spaces left before this version stay on the phone. So do photos (own
+rule, src/photos.js) and a copy set aside by "Start on this phone". Joining the same
+space in the moment its cores are being removed is not guarded.
+Nothing in the file is PearList's, so peerloom-core can take it over. Its note that
+`core.purge()` is broken is out of date with hypercore 11.43.2.
+
+## 2026-12-29 - A member row has a writer key only if the block says so
+Tier: T3. Proposal approved by Tim 2026-12-29.
+Decision: an armed space still stores the key of the block the row came in with. A
+space that is not armed now stores no `_w`, also if the row came with one. Removing
+someone skips a key that is this phone's own or is on the row of someone who stays,
+and then reports "not cut off", as it does for a member without a key.
+NO CAPABILITY FLAG: v1.0.0 to v1.1.25 never send `_w` in a space that is not armed,
+so old and new peers store the same rows in normal use.
+Consequences: keep `{ ...op.value, _w: w }` in that order. The stored bytes depend on
+the order of the fields.
+
 ## 2026-12-29 - A row counts only under its own key and in its own space
 Tier: T3. Proposal approved by Tim 2026-12-29.
 Context: every phone decides by itself whether a row counts, so all of them need the

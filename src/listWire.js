@@ -421,12 +421,15 @@ async function applyListOp (op, ctx) {
     // Recording it CHANGES THE VIEW, so it is fork-inducing and stays dormant until
     // the owner arms revokeV1 (which they may only do once every member advertises
     // support). Re-derived on every write, so it survives a republish.
+    //
+    // Until then the row is stored without one, also when it came with one. NO
+    // CAPABILITY FLAG for that: no released version sends `_w` in a space that is not
+    // armed, so old and new peers store the same. DECISIONS.md 2026-12-29.
     if (op.key.startsWith('member:')) {
       const meta = (await view.get('space'))?.value
-      if (meta && meta.revokeV1 === true) {
-        const w = writerKeyOf(ctx.node)
-        if (w) value = { ...op.value, _w: w }
-      }
+      const w = meta && meta.revokeV1 === true ? writerKeyOf(ctx.node) : null
+      if (w) value = { ...op.value, _w: w } // this order: peers must store the same bytes
+      else if (value._w !== undefined) { const { _w, ...row } = value; value = row }
     }
     await view.put(op.key, value)
     // PROMOTE THE OWNER'S OTHER PHONES TO INDEXERS. Done HERE, on the member write,

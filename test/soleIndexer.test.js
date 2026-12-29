@@ -75,7 +75,7 @@ test('the app checks removeable BEFORE appending, so it cannot claim a revocatio
   const at = src.indexOf('async function spaceRevokeBlocker')
   assert.ok(at > 0, 'the shared predicate exists')
   const body = src.slice(at, src.indexOf('\n}', at))
-  assert.match(body, /base\.removeable\(b4a\.from\(row\._w, 'hex'\)\)/,
+  assert.match(body, /base\.removeable\(b4a\.from\(writerKey, 'hex'\)\)/,
     'asks the same question the engine will ask')
   assert.match(body, /return 'sole-indexer'/, 'and names the reason distinctly')
 

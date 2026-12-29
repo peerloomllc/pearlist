@@ -140,7 +140,13 @@
       "./plugins/with-strip-aps",
       "./plugins/with-android-no-firebase",
       "./plugins/with-compressed-debug-libs",
-      "expo-secure-store"
+      "./plugins/with-android-backup-exclusion",
+      [
+        "expo-secure-store",
+        {
+          "configureAndroidBackup": false
+        }
+      ]
     ],
     "assets": [
       "./assets/bare-universal.bundle",

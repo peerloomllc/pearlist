@@ -6,7 +6,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 
-const { syncTrouble } = require('../src/syncStatus')
+const { syncTrouble, onlyOnThisPhone } = require('../src/syncStatus')
 
 const status = (over = {}) => ({ writable: true, conns: 0, members: 0, lists: 0, ...over })
 
@@ -120,5 +120,13 @@ test('the new copy is plain language too', () => {
   for (const t of [syncTrouble({ available: false }), syncTrouble({ available: false }, true)]) {
     const text = t.title + ' ' + t.body + ' ' + t.action.label
     assert.doesNotMatch(text, /writer|autobase|swarm|peer|pubkey|replicat|namespace|core\b|mount/i, 'jargon in: ' + text)
+  }
+})
+
+test('"only on this phone": one member, three lists and no seeder', () => {
+  const alone = { members: [{}], lists: [{}, {}, {}], seeders: [] }
+  assert.equal(onlyOnThisPhone(alone), true)
+  for (const other of [{ members: [] }, { members: [{}, {}] }, { lists: [{}, {}] }, { seeders: [{}] }, { seeders: null }]) {
+    assert.equal(onlyOnThisPhone({ ...alone, ...other }), false, JSON.stringify(other))
   }
 })

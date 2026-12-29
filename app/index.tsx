@@ -25,6 +25,8 @@ import { startBackgroundSync, stopBackgroundSync, bgSyncSupported } from '../mod
 import { terminateWebViewRenderer } from '../modules/webview-recovery'
 import { saveTextFile, saveFileSupported } from '../modules/save-file'
 import { takeShared, onShared } from '../modules/share-intent'
+import { excludeFromBackup } from '../modules/backup-exclusion'
+import { uuid } from 'expo-modules-core'
 
 // --- local notifications (assignment + join + completion; ON by default) ----
 // Policy: assignment + join + chore-completion, LOCAL (no server/push), ON by
@@ -443,6 +445,8 @@ let _worklet: any = null
 let _workletReady = false
 let _workletStartPromise: Promise<void> | null = null
 let _workletError: string | null = null
+// 'DEVICE_FILE' when the lists on this phone were copied from another one.
+let _workletErrorCode: string | null = null
 let _webViewRef: { current: any } | null = null
 const _pending = new Map<number, (msg: any) => void>()
 let _nextId = 1
@@ -518,7 +522,16 @@ function writePairTrace (lines?: string[]) {
   FileSystem.writeAsStringAsync(path, lines.join('\n') + '\n').catch(() => {})
 }
 
-async function startWorklet () {
+// The page's own storage, on iPhone. The folder is made when the page first loads, so
+// this runs then too.
+function excludePageFromBackup () {
+  const documents = FileSystem.documentDirectory!.replace(/^file:\/\//, '').replace(/\/$/, '')
+  return excludeFromBackup(documents.replace(/\/Documents$/, '/Library/WebKit'))
+}
+
+// startOver: only after the person tapped "Start on this phone" (shell:startOver). Core
+// then sets data copied from another phone aside and starts empty.
+async function startWorklet ({ startOver = false } = {}) {
   if (_workletReady) return
   if (_workletStartPromise) return _workletStartPromise
   _workletStartPromise = (async () => {
@@ -589,12 +602,17 @@ async function startWorklet () {
 
       // Corestore lives under the app's document directory (file:// stripped).
       const dataDir = FileSystem.documentDirectory!.replace(/^file:\/\//, '').replace(/\/$/, '')
+      // Keep it out of iCloud Backup (Android: plugins/with-android-backup-exclusion.js).
+      // Created here so the flag is set before anything is stored in it.
+      try { await FileSystem.makeDirectoryAsync(FileSystem.documentDirectory + 'pearlist', { intermediates: true }) } catch {}
+      await excludeFromBackup(dataDir + '/pearlist')
+      await excludePageFromBackup()
       // BOUNDED. callRawWithTimeout cleans up _pending on timeout so a wedged
       // worklet never hangs boot on a black screen or leaks pending entries.
-      const res = await callRawWithTimeout('init', { dataDir }, WORKLET_INIT_TIMEOUT_MS)
+      const res = await callRawWithTimeout('init', { dataDir, startOver }, WORKLET_INIT_TIMEOUT_MS)
       if (res === CALL_TIMED_OUT) throw new Error(`worklet init did not reply within ${WORKLET_INIT_TIMEOUT_MS}ms`)
       if (res && typeof res === 'object' && (res as any).error != null) {
-        throw new Error(`worklet init failed: ${(res as any).error}`)
+        throw Object.assign(new Error(`worklet init failed: ${(res as any).error}`), { code: (res as any).code })
       }
 
       // Hand the worklet whatever the keystore holds, before anything can touch
@@ -610,6 +628,7 @@ async function startWorklet () {
 
       _workletReady = true
       _workletError = null
+      _workletErrorCode = null
     } catch (e) {
       _workletReady = false
       if (nextWorklet) { try { (nextWorklet as any).terminate?.() } catch {} }
@@ -645,12 +664,27 @@ async function readScreenshotSceneFile (): Promise<number | null> {
   } catch { return null }
 }
 
+// The WebView only ever shows the app's own page (from PearNote). Android reports a
+// message's sender as an origin, with no trailing slash.
+const PAGE_URL = 'https://localhost/'
+const isOwnPage = (url: any) => url === 'about:blank' || /^https:\/\/localhost(\/|$)/.test(String(url))
+// A web link opens in the phone's browser; anything else is dropped.
+const onShouldStartLoad = (req: any) => {
+  if (isOwnPage(req.url)) return true
+  if (req.isTopFrame !== false && /^(https?|mailto):/i.test(req.url)) Linking.openURL(req.url).catch(() => {})
+  return false
+}
+
 // --- UI html ---------------------------------------------------------------
 function buildHtml (jsBundle: string, screenshotScene?: number | null) {
   const platform = JSON.stringify(Platform.OS)
   const debug = JSON.stringify(__DEV__)
   const shot = screenshotScene != null ? `window.__PEARLIST_SCREENSHOT_SCENE=${JSON.stringify(screenshotScene)};` : ''
-  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" /><style>html,body,#root{height:100%;margin:0;padding:0;background:#0d0d0d}body{-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}</style><script>window.__pearPlatform=${platform};window.__pearDebug=${debug};${shot}</script></head><body><div id="root"></div><script>${jsBundle}</script></body></html>`
+  // Only these two scripts run, and the page loads nothing from the internet. `data:`
+  // under connect-src: photos shared into the app are read that way (ShareSheet).
+  const nonce = uuid.v4()
+  const csp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src data:; base-uri 'none'; form-action 'none'`
+  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><meta http-equiv="Content-Security-Policy" content="${csp}" /><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" /><style>html,body,#root{height:100%;margin:0;padding:0;background:#0d0d0d}body{-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}</style><script nonce="${nonce}">window.__pearPlatform=${platform};window.__pearDebug=${debug};${shot}</script></head><body><div id="root"></div><script nonce="${nonce}">${jsBundle}</script></body></html>`
 }
 async function loadUiHtml (screenshotScene?: number | null) {
   const asset = Asset.fromModule(require('../assets/app-ui.bundle'))
@@ -729,6 +763,7 @@ export default function Shell () {
         await startWorklet()
       } catch (e: any) {
         _workletError = e?.message ?? String(e)
+        _workletErrorCode = e?.code ?? null
         bootLog('worklet did not start: ' + _workletError)
       }
       if (!cancelled) setHtml(await loadUiHtml())
@@ -821,6 +856,7 @@ export default function Shell () {
     webViewRef.current?.injectJavaScript(`window.__pearResponse(${JSON.stringify({ id, error: String(error), ...(code ? { code } : {}) })}); true;`)
 
   const onMessage = async (e: any) => {
+    if (!isOwnPage(e.nativeEvent.url)) return
     let msg: any
     try { msg = JSON.parse(e.nativeEvent.data) } catch { return }
     const { id, method, args } = msg
@@ -836,8 +872,14 @@ export default function Shell () {
             throw err
           }
         }
+        case 'shell:startOver': {
+          if (_workletErrorCode !== 'DEVICE_FILE') return replyError(id, 'nothing to start over')
+          await startWorklet({ startOver: true })
+          refreshReminders() // none of the old phone's
+          return reply(id, { ok: true })
+        }
         case 'shell:openUrl': {
-          if (!args?.url) return replyError(id, 'url required')
+          if (!/^(https?|mailto|lightning):/i.test(String(args?.url))) return replyError(id, 'This link cannot be opened.')
           await Linking.openURL(args.url); return reply(id, { ok: true })
         }
         case 'shell:canOpenURL': {
@@ -1068,7 +1110,7 @@ export default function Shell () {
           // hang forever (by design - see its comment), and a hung call is what
           // put the UI on an endless spinner in the first place. The shell:* cases
           // above still work, so the error screen can still copy itself out.
-          if (_workletError) return replyError(id, _workletError, 'BACKEND_DOWN')
+          if (_workletError) return replyError(id, _workletError, _workletErrorCode === 'DEVICE_FILE' ? 'DEVICE_FILE' : 'BACKEND_DOWN')
           // Everything else goes to the worklet.
           const wm = await callRaw(method, args)
           // A write that can change what should be scheduled: reconcile shortly
@@ -1161,6 +1203,7 @@ export default function Shell () {
 
   const onLoad = () => {
     webViewLoaded.current = true
+    excludePageFromBackup()
     injectInsets()
     if (pendingDeeplink.current) {
       emitEvent('deeplink:invite', { url: pendingDeeplink.current })
@@ -1186,7 +1229,9 @@ export default function Shell () {
       <StatusBar barStyle={statusBarStyle} translucent backgroundColor='transparent' />
       <WebView
         ref={webViewRef}
-        source={{ html, baseUrl: 'https://localhost/' }}
+        source={{ html, baseUrl: PAGE_URL }}
+        onShouldStartLoadWithRequest={onShouldStartLoad}
+        setSupportMultipleWindows={false}
         onMessage={onMessage}
         onLoad={onLoad}
         // The other half of BOTH recoveries above (resume-freeze and boot
@@ -1209,8 +1254,9 @@ export default function Shell () {
         // context getUserMedia requires.
         allowsInlineMediaPlayback
         mediaPlaybackRequiresUserAction={false}
-        mediaCapturePermissionGrantType='grant'
-        onPermissionRequest={(ev: any) => { try { ev?.grant?.(ev.resources) } catch {} }}
+        // iOS: only this page. Android passes on only what the app itself may use,
+        // and that is the camera (app.json blocks the microphone).
+        mediaCapturePermissionGrantType='grantIfSameHostElseDeny'
       />
     </>
   )

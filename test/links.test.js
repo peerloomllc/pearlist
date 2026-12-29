@@ -2,7 +2,7 @@
 
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { splitLinks, firstLink } = require('../src/links')
+const { splitLinks, firstLink, siteName } = require('../src/links')
 
 const links = (s) => splitLinks(s).filter((p) => p.href).map((p) => p.href)
 
@@ -41,4 +41,15 @@ test('firstLink looks through each text in turn', () => {
   assert.equal(firstLink('Milk', 'from www.farm.com today'), 'https://www.farm.com')
   assert.equal(firstLink('https://a.com', 'https://b.com'), 'https://a.com')
   assert.equal(firstLink('Milk', undefined, ''), null)
+})
+
+test('the name shown under an item is the site the link goes to', () => {
+  for (const [url, want] of [
+    ['https://www.shop.com/pears?x=1', 'shop.com'],
+    ['http://user:pass@example.org:8080/a', 'example.org'],
+    ['https://shop.com@other.net/', 'other.net'],
+    ['https://\u0440ear.com/', 'xn--ear-zed.com'],
+    ['mailto:a@b.c', 'a@b.c'],
+    ['no link', 'no link'],
+  ]) assert.equal(siteName(url), want, url)
 })
