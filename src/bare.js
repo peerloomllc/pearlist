@@ -12,6 +12,9 @@ const relay = require('./relay')
 const deviceLink = require('./deviceLink')
 const listMethods = require('./listMethods')
 
+// Hyperswarm can swap a working connection for a dead one; see src/hyperswarmDupPatch.js.
+require('./hyperswarmDupPatch').applyDupFix(Hyperswarm)
+
 // Pairing/writer-admission trace (diagnostic, 2026-07-01). The core emits marks
 // (peer:connected, group:mounted, group:join, pair:onopen, pair:hello-sent,
 // pair:hello-received, pair:addwriter-appended, pair:became-writable,
