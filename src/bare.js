@@ -128,4 +128,6 @@ const seedingTimer = setInterval(() => {
   if (!engine.swarm || !engine.localDb) return
   clearInterval(seedingTimer)
   try { require('./seeders').getSeeding(engine).start() } catch (e) { mark('seeding:failed', { err: e && e.message }) }
+  // A space left just before the app closed: remove what is still there.
+  require('./eraseSpace').finishErasing(engine).catch((e) => mark('erase:failed', { err: e && e.message }))
 }, 1000)

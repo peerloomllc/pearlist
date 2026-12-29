@@ -19,6 +19,7 @@ const { shownText, shownItem, shownList, memberName } = require('./shownText')
 const { buildBackup, parseBackup, backupFilename } = require('./spaceBackup')
 const relay = require('./relay')
 const { collapseMembers, sameIdentityKeys, identityRootOf, evictionTargets, setTrace: setMemberIdentityTrace } = require('./memberIdentity')
+const { noteErase, finishErasing } = require('./eraseSpace')
 const { getDeviceLink, DEVICE_LINK_ENABLED, parsePairLink, buildPairLink, provisionMnemonic, attestSelf, setProfileMirror, putProfileRecord, setSpaceMirror, putSpaceRecord, delSpaceRecord, _trace: _dlTrace } = require('./deviceLink')
 const { decideProfileMirror, shouldFetchAvatar } = require('./profileSync')
 const { photoMethods, prefetchRows, notePhotos } = require('./photos')
@@ -37,6 +38,21 @@ async function classifyItem (_ctx, text) {
 // Grace before the owner tears down a just-deleted space, so the `space`
 // tombstone can replicate to connected members first.
 const SPACE_DELETE_GRACE_MS = 5000
+// This phone is out of a space: forget it now, close it after the grace and remove its
+// data and keys from the phone (src/eraseSpace.js).
+async function dropSpace (ctx, groupId, { grace = SPACE_DELETE_GRACE_MS } = {}) {
+  await noteErase(ctx, groupId).catch(() => {})
+  await ctx.localDb.del('groups:joined:' + groupId).catch(() => {})
+  if (!grace) await ctx.destroyGroup(groupId).catch(() => {})
+  const t = setTimeout(async () => {
+    try {
+      if (await ctx.localDb.get('groups:joined:' + groupId)) return // joined again meanwhile
+      await ctx.destroyGroup(groupId)
+      await finishErasing(ctx)
+    } catch {} // the next start carries on
+  }, grace)
+  t.unref?.()
+}
 // How long space:repair gives a mount before reporting that it did not open. Longer
 // than core's own 15s mount budget, because the user asked for this one and is
 // watching it, and shorter than forever, because a mount waiting on a block nobody
@@ -390,8 +406,7 @@ function scheduleSpaceWork (ctx, item) {
           _dlTrace('dl:spaceJoined', { gid: next.join.groupId.slice(0, 8) })
           try { ctx.emit('spaces:changed', { groupId: next.join.groupId }) } catch {}
         } else if (next.leave) {
-          await ctx.localDb.del('groups:joined:' + next.leave).catch(() => {})
-          setTimeout(() => { ctx.destroyGroup(next.leave).catch(() => {}) }, SPACE_DELETE_GRACE_MS)
+          await dropSpace(ctx, next.leave)
           _dlTrace('dl:spaceLeft', { gid: next.leave.slice(0, 8) })
           try { ctx.emit('spaces:changed', { groupId: next.leave }) } catch {}
         }
@@ -800,8 +815,7 @@ async function setEvicted (ctx, groupId, pubkey, evicted) {
   if (evicted && meta.revokeV1 === true && ownerDevice) {
     let cut = 0
     for (const k of targets) {
-      const row = await readRow(base, memberKey(k))
-      const writerKey = row && typeof row._w === 'string' ? row._w : null
+      const writerKey = await writerKeyToRevoke(base, k, targets)
       if (!writerKey) continue
       await ctx.append(groupId, signValue({
         type: 'revokeWriter', pubkey: writerKey, by: pubkeyHex(ctx), groupId,
@@ -849,8 +863,8 @@ async function spaceRevokeBlocker (ctx, base, appPubkey) {
   if (!base.writable) return 'not-writable'
   const meta = await readRow(base, 'space')
   if (!(meta && meta.revokeV1 === true && meta.revokeV2 === true)) return 'not-armed'
-  const row = await readRow(base, memberKey(appPubkey))
-  if (!(row && typeof row._w === 'string')) return 'no-writer-binding'
+  const writerKey = await writerKeyToRevoke(base, appPubkey, [appPubkey])
+  if (!writerKey) return 'no-writer-binding'
   // AUTOBASE WILL NOT REMOVE THE LAST INDEXER, and asking it to fails SILENTLY:
   // core's engine marks apply:revokewriter-unremoveable and skips. We used to
   // append anyway and count it revoked, so the app said "that phone can no longer
@@ -865,7 +879,7 @@ async function spaceRevokeBlocker (ctx, base, appPubkey) {
   // Asking the same question the engine will ask, up front, so the preview and the
   // result both tell the truth.
   try {
-    if (typeof base.removeable === 'function' && !base.removeable(b4a.from(row._w, 'hex'))) {
+    if (typeof base.removeable === 'function' && !base.removeable(b4a.from(writerKey, 'hex'))) {
       return 'sole-indexer'
     }
   } catch { /* a malformed key is caught by no-writer-binding above; do not block on it */ }
@@ -904,8 +918,7 @@ async function revokeDeviceFromSpaces (ctx, appPubkey) {
           out.blocked.push({ groupId, why: 'owner-transfer-failed' }); continue
         }
       }
-      const row = await readRow(base, memberKey(appPubkey))
-      const writerKey = row && typeof row._w === 'string' ? row._w : null
+      const writerKey = await writerKeyToRevoke(base, appPubkey, [appPubkey])
       if (!writerKey) { out.blocked.push({ groupId, why: 'no-writer-binding' }); continue }
 
       await ctx.append(groupId, signValue({
@@ -993,6 +1006,18 @@ function viewFor (ctx, groupId) {
 }
 
 // This device's writer core key on a base, hex, or null if it has none yet.
+// The writer key to cut off when `pubkey` is removed, or null. A key that is also this
+// phone's own, or on the row of someone who stays, is left alone: the removal then only
+// hides them. Rows stored before a space was armed can still have such a key.
+async function writerKeyToRevoke (base, pubkey, targets) {
+  const key = (await readRow(base, memberKey(pubkey)))?._w
+  if (typeof key !== 'string' || key === localWriterHex(base)) return null
+  for await (const { value } of base.view.createReadStream(MEMBER_RANGE)) {
+    if (value && value._w === key && !targets.includes(value.pubkey)) return null
+  }
+  return key
+}
+
 // The thing `_w` on our own member row is supposed to equal - see
 // space:revocationStatus. Never throws: a base without a local core is a
 // legitimate state during startup, and the callers all degrade to "cannot tell".
@@ -1232,8 +1257,7 @@ const methods = {
     if (!await canActAsOwner(ctx, base, meta)) throw new Error('only the owner can delete a space')
     await putRow(ctx, groupId, 'space', { ...meta, deleted: true, deletedAt: Date.now() })
     await delSpaceRecord(ctx, groupId)
-    await ctx.localDb.del('groups:joined:' + groupId).catch(() => {})
-    setTimeout(() => { ctx.destroyGroup(groupId).catch(() => {}) }, SPACE_DELETE_GRACE_MS)
+    await dropSpace(ctx, groupId)
     return { ok: true }
   },
 
@@ -1243,8 +1267,7 @@ const methods = {
   // so no propagation grace is needed).
   'space:forget': async ({ groupId }, ctx) => {
     await delSpaceRecord(ctx, groupId)
-    await ctx.localDb.del('groups:joined:' + groupId).catch(() => {})
-    await ctx.destroyGroup(groupId).catch(() => {})
+    await dropSpace(ctx, groupId, { grace: 0 })
     return { ok: true }
   },
 
@@ -1526,8 +1549,7 @@ const methods = {
     // would rejoin the space it just left - a leave button that undoes itself. See
     // proposals/2026-07-31-your-spaces-follow-you.md, "the lifecycle".
     await delSpaceRecord(ctx, groupId)
-    await ctx.localDb.del('groups:joined:' + groupId).catch(() => {})
-    if (base) setTimeout(() => { ctx.destroyGroup(groupId).catch(() => {}) }, SPACE_DELETE_GRACE_MS)
+    await dropSpace(ctx, groupId, { grace: base ? SPACE_DELETE_GRACE_MS : 0 })
     return { ok: true, retracted }
   },
 

@@ -85,4 +85,10 @@ function syncTrouble (status, retried = false) {
       }
 }
 
-module.exports = { syncTrouble }
+// Someone using PearList alone has their lists nowhere else: no other member's phone and
+// no seeder. Said once there is something to lose. `seeders` is null until it is known.
+function onlyOnThisPhone ({ members, lists, seeders }) {
+  return members.length === 1 && lists.length >= 3 && !!seeders && seeders.length === 0
+}
+
+module.exports = { syncTrouble, onlyOnThisPhone }

@@ -50,4 +50,13 @@ function firstLink (...texts) {
   return null
 }
 
-module.exports = { splitLinks, firstLink }
+// Where a link goes, in short: the site's name, or the address of a mail link. The
+// browser's own spelling of the name, so letters that only look alike stand out.
+function siteName (url) {
+  try {
+    const u = new URL(url)
+    return u.hostname.replace(/^www\./, '') || u.pathname
+  } catch { return String(url || '') }
+}
+
+module.exports = { splitLinks, firstLink, siteName }

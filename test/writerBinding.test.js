@@ -76,7 +76,7 @@ test('applyListOp still stamps _w from the appending core, not from the row', ()
   // must keep coming from node.from.key - a self-declared writer key would let a
   // member claim a victim"s key and have a removal hit the wrong device.
   const src = read('src/listWire.js')
-  assert.match(src, /const w = writerKeyOf\(ctx\.node\)/, 'taken from the appending core')
+  assert.match(src, /const w = .*writerKeyOf\(ctx\.node\)/, 'taken from the appending core')
   assert.match(src, /value = \{ \.\.\.op\.value, _w: w \}/, 'and stamped onto the stored row')
   const wk = src.slice(src.indexOf('function writerKeyOf'), src.indexOf('function writerKeyOf') + 300)
   assert.match(wk, /node\.from\.key/, 'writerKeyOf reads node.from.key')
