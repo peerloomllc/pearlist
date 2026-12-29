@@ -107,6 +107,7 @@ async function put (peer, dev, key, value) {
   await peer.base.append({ type: 'put', key, value: signValue({ ...value, pubkey: dev.pubkey, updatedAt: ++clock }, dev.secretKey) })
 }
 const itemKey = (dev, i) => `item:l1:${dev.pubkey}:${String(i).padStart(10, '0')}`
+const itemIds = (dev, i) => ({ listId: 'l1', id: `${dev.pubkey}:${String(i).padStart(10, '0')}` })
 
 async function snapshot (p) {
   const out = {}
@@ -154,12 +155,12 @@ test('OFFLINE REMOVAL: the returning phone learns it was revoked, and cannot wri
   await owner.base.append({ type: 'addWriter', pubkey: hex(lost.base.local.key) })
   await settle([owner, lost])
   const boundWriter = await armAndBind(owner, A, lost, B, [owner, lost])
-  await put(owner, A, 'list:l1', { listId: 'l1', name: 'Groceries' })
+  await put(owner, A, 'list:l1', { id: 'l1', name: 'Groceries' })
   await settle([owner, lost])
 
   // A normal write from the lost phone BEFORE it goes missing. Removing a phone
   // is not meant to erase the shopping it already did.
-  await put(lost, B, itemKey(B, 1), { listId: 'l1', text: 'before-loss' })
+  await put(lost, B, itemKey(B, 1), { ...itemIds(B, 1), text: 'before-loss' })
   await settle([owner, lost])
   assert.equal((await owner.base.view.get(itemKey(B, 1)))?.value?.text, 'before-loss', 'pre-loss write landed')
   assert.equal(lost.base.writable, true, 'precondition: it could write')
@@ -172,7 +173,7 @@ test('OFFLINE REMOVAL: the returning phone learns it was revoked, and cannot wri
   assert.equal(await owner.base.view.get(itemKey(B, 2)), null, 'nothing from the lost phone has arrived yet')
 
   // Whoever has it keeps using it, offline, knowing nothing.
-  for (let i = 2; i <= 4; i++) await put(lost, B, itemKey(B, i), { listId: 'l1', text: 'ZOMBIE-' + i })
+  for (let i = 2; i <= 4; i++) await put(lost, B, itemKey(B, i), { ...itemIds(B, i), text: 'ZOMBIE-' + i })
   await settle([lost], 800)
   assert.equal(lost.base.writable, true, 'while offline it has no way to know')
 
@@ -195,7 +196,7 @@ test('OFFLINE REMOVAL: the returning phone learns it was revoked, and cannot wri
   // THE BOUNDARY, and it never wavered across runs: a write attempted once it
   // KNOWS must not land, or revocation would mean nothing at all.
   let threw = false
-  try { await put(lost, B, itemKey(B, 7), { listId: 'l1', text: 'POST-KNOWLEDGE' }) } catch { threw = true }
+  try { await put(lost, B, itemKey(B, 7), { ...itemIds(B, 7), text: 'POST-KNOWLEDGE' }) } catch { threw = true }
   await settle([owner, lost], 2500)
   assert.equal(threw, true, 'the append itself is refused')
   assert.equal(await owner.base.view.get(itemKey(B, 7)), null, 'and nothing reaches the honest peer')
@@ -217,13 +218,13 @@ test('OFFLINE REMOVAL: the revoked phone can still READ, which is the documented
   await owner.base.append({ type: 'addWriter', pubkey: hex(lost.base.local.key) })
   await settle([owner, lost])
   const boundWriter = await armAndBind(owner, A, lost, B, [owner, lost])
-  await put(owner, A, 'list:l1', { listId: 'l1', name: 'Groceries' })
+  await put(owner, A, 'list:l1', { id: 'l1', name: 'Groceries' })
   await settle([owner, lost])
 
   stop(); await sleep(300)
   await owner.base.append({ type: 'revokeWriter', pubkey: boundWriter })
   await settle([owner], 1500)
-  await put(owner, A, itemKey(A, 9), { listId: 'l1', text: 'after-you-were-removed' })
+  await put(owner, A, itemKey(A, 9), { ...itemIds(A, 9), text: 'after-you-were-removed' })
   await settle([owner], 800)
 
   stop = connect(owner, lost); t.after(stop)
@@ -254,7 +255,7 @@ test('OFFLINE REMOVAL: honest peers agree with each other, whichever way the rac
   await settle([owner, lost, mate], 2500)
 
   const boundWriter = await armAndBind(owner, A, lost, B, [owner, lost, mate], [[mate, C]])
-  await put(owner, A, 'list:l1', { listId: 'l1', name: 'Groceries' })
+  await put(owner, A, 'list:l1', { id: 'l1', name: 'Groceries' })
   await settle([owner, lost, mate], 2000)
 
   // ---- THE PHONE IS LOST: cut it off from BOTH honest peers ----------------
@@ -263,7 +264,7 @@ test('OFFLINE REMOVAL: honest peers agree with each other, whichever way the rac
   await owner.base.append({ type: 'revokeWriter', pubkey: boundWriter })
   await settle([owner, mate], 2500)
 
-  for (let i = 2; i <= 4; i++) await put(lost, B, itemKey(B, i), { listId: 'l1', text: 'ZOMBIE-' + i })
+  for (let i = 2; i <= 4; i++) await put(lost, B, itemKey(B, i), { ...itemIds(B, i), text: 'ZOMBIE-' + i })
   await settle([lost], 800)
 
   // ---- IT COMES BACK, to both peers ---------------------------------------

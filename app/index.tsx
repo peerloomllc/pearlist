@@ -784,11 +784,12 @@ export default function Shell () {
     return () => sub.remove()
   }, [])
 
-  // Deep-link invite delivery (buffer until the WebView has mounted).
+  // Deep-link invite delivery. Kept until the UI says it was answered
+  // (shell:inviteDone): a WebView reload in between asks again.
   useEffect(() => {
     const deliver = (url: string) => {
+      pendingDeeplink.current = url
       if (webViewLoaded.current) emitEvent('deeplink:invite', { url })
-      else pendingDeeplink.current = url
     }
     Linking.getInitialURL().then((url) => { if (url && INVITE_RE.test(url)) deliver(url) })
     const sub = Linking.addEventListener('url', ({ url }) => { if (INVITE_RE.test(url)) deliver(url) })
@@ -1026,6 +1027,10 @@ export default function Shell () {
           if (t !== 'dark' && t !== 'light') return replyError(id, "theme must be 'dark' or 'light'")
           await AsyncStorage.setItem('pearlist:theme', t); return reply(id, { ok: true })
         }
+        case 'shell:inviteDone': {
+          pendingDeeplink.current = null
+          return reply(id, { ok: true })
+        }
         case 'shell:navState': {
           canBackRef.current = !!args?.canBack
           return reply(id, { ok: true })
@@ -1159,7 +1164,6 @@ export default function Shell () {
     injectInsets()
     if (pendingDeeplink.current) {
       emitEvent('deeplink:invite', { url: pendingDeeplink.current })
-      pendingDeeplink.current = null
     }
     if (pendingNotifNav.current) {
       emitEvent('notify:open', pendingNotifNav.current)

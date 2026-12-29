@@ -291,7 +291,7 @@ test('A REAL THIRD PARTY: a housemate sees the removal and is not disturbed by i
   // peers. They must come out of it still able to write.
   assert.equal(third.base.writable, true,
     'a housemate must survive a removal they had nothing to do with')
-  await put(third, housemate, 'item:l1:' + housemate.pubkey + ':0000000001', { text: 'still here' })
+  await put(third, housemate, 'item:l1:' + housemate.pubkey + ':0000000001', { listId: 'l1', id: housemate.pubkey + ':0000000001', text: 'still here' })
   await settle(peers, 2500)
   const written = await third.base.view.get('item:l1:' + housemate.pubkey + ':0000000001')
   assert.ok(written?.value, 'and can still actually write, not merely report writable')

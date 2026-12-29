@@ -73,7 +73,7 @@
 // SPACE ROW
 //   name                                           CARRY - as the space's name
 //   owner                                          DROP  - the importer becomes owner
-//   evicted, revokeV1                              DROP  - membership and trust state
+//   evicted, revokeV1, gid                         DROP  - membership and trust state
 //                                                          about people who are not
 //                                                          in the new space
 //

@@ -26,6 +26,7 @@ import { itemPresets, dailyPresets, describeWhen, stepDays, stepMinutes, default
 import { nextOccurrence, scheduleOf } from '../repeatTime.js'
 import { groupByReminder } from '../reminderGroups.js'
 import { whatsNew, boldParts } from './whatsNew.js'
+import { inviteName } from '../shownText.js'
 import RELEASE_NOTES from '../../whats-new.json'
 import { ShareNetwork, Trash, Link, CaretRight, CaretLeft, CaretDown, X, Check, Plus, Minus, DotsThree, DotsSixVertical, ShoppingCart, Broom, ListChecks, ListBullets, Note, Lightning, CheckCircle, ArrowSquareOut, Info, GearSix, House, Sparkle, BellRinging, ArrowsClockwise, DeviceMobile, UsersThree, UserMinus, SignOut, PencilSimple, Palette, Broadcast, Archive, Camera, Image as ImageIcon, SquaresFour, Rows, PushPin, Tag } from '@phosphor-icons/react'
 
@@ -1114,6 +1115,8 @@ function savePlace (patch) { try { localStorage.setItem(PLACE_KEY, JSON.stringif
 // writer effect below, whose first run (openListId still null) would wipe the
 // saved list a moment before we tried to restore it.
 const BOOT_PLACE = loadPlace()
+// After a screen that could not be shown: back to the same space, no list open.
+export function forgetOpenList () { savePlace({ listId: null }); Object.assign(BOOT_PLACE, loadPlace()) }
 
 // Device-local view preferences for a grocery list (collapsed aisles + custom
 // order), stored in localStorage keyed by list id. Purely presentational, never
@@ -2465,14 +2468,19 @@ export default function App () {
 
   // Invite deep link: the shell forwards the opened URL
   // (https://peerloomllc.com/pearlist/join#<blob> or pear://pearlist/join?...).
-  // Parse the blob and join. Registered once; joinSpace closes over stable setters.
-  useEffect(() => {
-    const off = on('deeplink:invite', ({ url }) => {
-      joinSpace(url).catch((e) => setBanner(problem('Could not open that invite', e)))
-    })
-    return off
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  // Nothing happens until the person agrees (JoinQuestion). The shell keeps the link
+  // until it is answered, so a WebView reload asks again instead of losing it.
+  const [inviteLink, setInviteLink] = useState(null)
+  useEffect(() => on('deeplink:invite', ({ url }) => {
+    if (parseInvite(url)) { setViewPhoto(null); setInviteLink(url); return }
+    call('shell:inviteDone', {}).catch(() => {})
+    setBanner('That does not look like an invite link.')
+  }), [])
+  const joinQuestion = inviteLink
+    ? <JoinQuestion key={inviteLink} name={inviteName(parseInvite(inviteLink))}
+        onAnswer={() => call('shell:inviteDone', {}).catch(() => {})} onClose={() => setInviteLink(null)}
+        onJoin={() => joinSpace(inviteLink).catch((e) => setBanner(problem('Could not open that invite', e)))} />
+    : null
 
   // Android back button / gesture: tell the shell whether there is an in-app
   // overlay to dismiss, so it consumes the press instead of exiting the app.
@@ -3413,6 +3421,7 @@ export default function App () {
         {/* Restoring can start from here (and from the tour), and its notice goes
             through askConfirm - which is a no-op unless a ConfirmHost is mounted. */}
         <ConfirmHost />
+        {joinQuestion}
       </>
     )
   }
@@ -3577,6 +3586,7 @@ export default function App () {
       <DonationReminderModal open={donateReminder && !newNotes} onDismiss={() => setDonateReminder(false)} onDonate={() => { setDonateReminder(false); goTab('about') }} />
       <GuidedTour open={showTour} onDone={dismissTour} />
       <ConfirmHost />
+      {joinQuestion}
       {/* The live row, not the snapshot taken on tap, so a photo a housemate
           replaces while it is open changes here too. */}
       {viewPhoto ? <PhotoViewer groupId={gid} item={items.find((i) => i.id === viewPhoto.id) || viewPhoto} onClose={() => setViewPhoto(null)} /> : null}
@@ -3781,6 +3791,29 @@ function JoinSheet ({ open, onClose, onJoin }) {
       </BottomSheet>
       <ScannerView open={scanning} onClose={() => setScanning(false)} onDecode={(txt) => { setScanning(false); join(txt) }} />
     </>
+  )
+}
+
+// Asked before a tapped invite does anything: nothing is joined, sent or saved until
+// Join. Scanning or pasting in JoinSheet does not ask, the person started it there.
+// The name comes from whoever made the link, so the text never says who that is.
+function JoinQuestion ({ name, onAnswer, onJoin, onClose }) {
+  const [busy, setBusy] = useState(false)
+  const cancel = () => { if (busy) return; onAnswer(); onClose() }
+  const join = async () => { setBusy(true); onAnswer(); await onJoin(); onClose() }
+  useBackLayer(true, cancel)
+  const title = name ? `Join "${name}"?` : 'Join this space?'
+  return (
+    <div onClick={cancel} style={{ position: 'fixed', inset: 0, zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.6)', padding: sp.lg }}>
+      <div role='alertdialog' aria-modal='true' aria-label={title} onClick={(e) => e.stopPropagation()} style={{ background: c.surface.elevated, borderRadius: r.lg, padding: sp.lg, maxWidth: 400, width: '100%', border: `1px solid ${c.divider}`, textAlign: 'center' }}>
+        <div style={{ color: c.text.primary, fontSize: 18, fontWeight: 400, marginBottom: sp.sm, overflowWrap: 'anywhere' }}>{title}</div>
+        <div style={{ color: c.text.secondary, fontSize: 14, fontWeight: 300, lineHeight: 1.5 }}>The people in it will see your name and photo. Only join if you know who sent this link.</div>
+        <div style={{ display: 'flex', gap: sp.sm, marginTop: sp.lg }}>
+          <Button variant='secondary' disabled={busy} style={{ flex: 1, opacity: busy ? 0.5 : 1 }} onClick={cancel}>Cancel</Button>
+          <Button disabled={busy} style={{ flex: 1, opacity: busy ? 0.5 : 1 }} onClick={join}>{busy ? 'Joining…' : 'Join'}</Button>
+        </div>
+      </div>
+    </div>
   )
 }
 

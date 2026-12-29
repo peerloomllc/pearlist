@@ -99,32 +99,32 @@ async function apply (op, extra = {}) {
 }
 
 test('notify:assigned (kind item) fires when a peer assigns me a fresh item', async () => {
-  const val = signValue({ pubkey: OTHERPUB, updatedAt: Date.now(), text: 'milk', assignee: PUB, deleted: false }, OTHER.secretKey)
+  const val = signValue({ pubkey: OTHERPUB, updatedAt: Date.now(), id: 'I', listId: 'L', text: 'milk', assignee: PUB, deleted: false }, OTHER.secretKey)
   const events = await apply({ type: 'put', key: itemKey('L', 'I'), value: val })
   assert.ok(events.some(([e, d]) => e === 'notify:assigned' && d.kind === 'item' && d.text === 'milk' && d.by === OTHERPUB && d.groupId === 'g' && d.listId === 'L'))
 })
 
 test('notify:assigned (kind list) fires when a peer assigns me a whole list', async () => {
-  const val = signValue({ pubkey: OTHERPUB, updatedAt: Date.now(), name: 'Chores', assignee: PUB, deleted: false }, OTHER.secretKey)
+  const val = signValue({ pubkey: OTHERPUB, updatedAt: Date.now(), id: 'L2', name: 'Chores', assignee: PUB, deleted: false }, OTHER.secretKey)
   const events = await apply({ type: 'put', key: listKey('L2'), value: val })
   assert.ok(events.some(([e, d]) => e === 'notify:assigned' && d.kind === 'list' && d.text === 'Chores' && d.by === OTHERPUB && d.groupId === 'g' && d.listId === 'L2'))
 })
 
 test('no notify for a historical assignment (initial-sync burst)', async () => {
-  const val = signValue({ pubkey: OTHERPUB, updatedAt: Date.now() - 5 * 60 * 1000, text: 'old', assignee: PUB }, OTHER.secretKey)
+  const val = signValue({ pubkey: OTHERPUB, updatedAt: Date.now() - 5 * 60 * 1000, id: 'I2', listId: 'L', text: 'old', assignee: PUB }, OTHER.secretKey)
   const events = await apply({ type: 'put', key: itemKey('L', 'I2'), value: val })
   assert.ok(!events.some(([e]) => e === 'notify:assigned'))
 })
 
 test('no notify when I assign an item to myself', async () => {
-  const val = signValue({ pubkey: PUB, updatedAt: Date.now(), text: 'mine', assignee: PUB }, KP.secretKey)
+  const val = signValue({ pubkey: PUB, updatedAt: Date.now(), id: 'I3', listId: 'L', text: 'mine', assignee: PUB }, KP.secretKey)
   const events = await apply({ type: 'put', key: itemKey('L', 'I3'), value: val })
   assert.ok(!events.some(([e]) => e === 'notify:assigned'))
 })
 
 test('no re-notify when an already-mine item is edited', async () => {
-  const existing = signValue({ pubkey: OTHERPUB, updatedAt: Date.now() - 1000, text: 'milk', assignee: PUB }, OTHER.secretKey)
-  const val = signValue({ pubkey: OTHERPUB, updatedAt: Date.now(), text: 'milk 2%', assignee: PUB }, OTHER.secretKey)
+  const existing = signValue({ pubkey: OTHERPUB, updatedAt: Date.now() - 1000, id: 'I4', listId: 'L', text: 'milk', assignee: PUB }, OTHER.secretKey)
+  const val = signValue({ pubkey: OTHERPUB, updatedAt: Date.now(), id: 'I4', listId: 'L', text: 'milk 2%', assignee: PUB }, OTHER.secretKey)
   const events = await apply({ type: 'put', key: itemKey('L', 'I4'), value: val }, { initial: { [itemKey('L', 'I4')]: existing } })
   assert.ok(!events.some(([e]) => e === 'notify:assigned'))
 })
@@ -143,7 +143,7 @@ function choreList (listId, extra = {}) {
 }
 // A peer's item at a checked state (defaults to a fresh check).
 function peerItem (listId, id, checked, ts = Date.now()) {
-  return signValue({ pubkey: OTHERPUB, updatedAt: ts, id, text: id, checked, deleted: false }, OTHER.secretKey)
+  return signValue({ pubkey: OTHERPUB, updatedAt: ts, id, listId, text: id, checked, deleted: false }, OTHER.secretKey)
 }
 
 test('notify:completed (each) fires when a peer checks an item on a chore list I created', async () => {
@@ -195,8 +195,8 @@ test('non-chore list fires no completion notify by default', async () => {
 })
 
 test('no notify:completed when I complete an item myself', async () => {
-  const initial = { [listKey('L7')]: choreList('L7', { notifyOnComplete: 'each' }), [itemKey('L7', 'I')]: signValue({ pubkey: PUB, updatedAt: Date.now() - 500, text: 'mine', checked: false }, KP.secretKey) }
-  const mine = signValue({ pubkey: PUB, updatedAt: Date.now(), text: 'mine', checked: true }, KP.secretKey)
+  const initial = { [listKey('L7')]: choreList('L7', { notifyOnComplete: 'each' }), [itemKey('L7', 'I')]: signValue({ pubkey: PUB, updatedAt: Date.now() - 500, id: 'I', listId: 'L7', text: 'mine', checked: false }, KP.secretKey) }
+  const mine = signValue({ pubkey: PUB, updatedAt: Date.now(), id: 'I', listId: 'L7', text: 'mine', checked: true }, KP.secretKey)
   const events = await apply({ type: 'put', key: itemKey('L7', 'I'), value: mine }, { initial })
   assert.ok(!events.some(([e]) => e === 'notify:completed'))
 })
