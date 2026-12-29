@@ -15,6 +15,7 @@ const { scheduleOf, repeatRefinement } = require('./repeatTime')
 const { classifyAisle, normalizeAisle, sanitizeCustomAisle } = require('./aisles')
 const { planNoteSave, sortNoteRows } = require('./noteText')
 const { normalizeColor, isPinned, normalizeLabels } = require('./listStyle')
+const { shownText, shownItem, shownList, memberName } = require('./shownText')
 const { buildBackup, parseBackup, backupFilename } = require('./spaceBackup')
 const relay = require('./relay')
 const { collapseMembers, sameIdentityKeys, identityRootOf, evictionTargets, setTrace: setMemberIdentityTrace } = require('./memberIdentity')
@@ -613,7 +614,7 @@ async function publishMember (ctx, onlyGroupId) {
   for (const [groupId, base] of ctx.bases) {
     if (onlyGroupId && groupId !== onlyGroupId) continue
     if (!base.writable) continue
-    try { await ctx.append(groupId, { type: 'put', key, value: signRow(ctx, value) }); published = true } catch {}
+    try { await ctx.append(groupId, { type: 'put', key, value: signRow(ctx, { ...value, gid: groupId }) }); published = true } catch {}
     // ARM THE MOMENT OUR ROW EXISTS, rather than waiting to be looked at.
     //
     // The catch-up in space:revocationStatus already arms, and it runs on the roster
@@ -661,7 +662,9 @@ function signRow (ctx, value) {
 }
 
 async function putRow (ctx, groupId, key, value) {
-  await ctx.append(groupId, { type: 'put', key, value: signRow(ctx, value) })
+  // These two name their space (rowFitsKey in listWire.js).
+  const named = key === 'space' || key.startsWith('member:') ? { ...value, gid: groupId } : value
+  await ctx.append(groupId, { type: 'put', key, value: signRow(ctx, named) })
 }
 
 // One chore for several people (src/crews.js). The other live copies of `row`'s
@@ -973,7 +976,7 @@ async function armRevocation (ctx, groupId) {
     const missing = rows
       .filter((r) => r.pubkey && !evicted.includes(r.pubkey) && r.deleted !== true && r.left !== true)
       .filter((r) => !(Array.isArray(r.caps) && r.caps.includes(REVOKE_CAP)))
-      .map((r) => r.displayName || 'Member')
+      .map(memberName)
     throw new Error('every member must update first. Still on an old version: ' + (missing.join(', ') || 'unknown'))
   }
   const next = { ...meta, revokeV1: true }
@@ -1047,6 +1050,11 @@ const methods = {
           // Add back on it. Without this the server would allow the owner's other
           // phone to remove a member and the UI would still not offer the button.
           owner = await canActAsOwner(ctx, base, meta)
+          // A space from before its row named it: write the row again, once. putRow
+          // adds the name. Read again, so an edit made meanwhile is kept.
+          if (owner && base.writable && meta.gid === undefined && meta.deleted !== true) {
+            await putRow(ctx, value.groupId, 'space', await readRow(base, 'space'))
+          }
         } catch {}
       }
       // A space whose base never opened is still IN this list, because the list is
@@ -1055,7 +1063,7 @@ const methods = {
       // later call with 'unknown group', which the UI rendered as an empty space.
       const why = (ctx.engine && ctx.engine.unmounted && ctx.engine.unmounted.get(value.groupId)) || null
       out.push({
-        groupId: value.groupId, name: value.name || 'Space', inviteKey,
+        groupId: value.groupId, name: shownText(value.name) || 'Space', inviteKey,
         joinedAt: value.joinedAt || 0, owner,
         available: !why, ...(why ? { unavailableReason: why } : {}),
       })
@@ -1332,7 +1340,7 @@ const methods = {
       // members list shows people, never hardware.
       out.push({
         pubkey: value.pubkey,
-        displayName: value.displayName || 'Member',
+        displayName: memberName(value),
         avatar: resolveAvatarCached(ctx, value),
         identityProof: value.identityProof,
         updatedAt: value.updatedAt,
@@ -1463,11 +1471,11 @@ const methods = {
       canArm: allMembersSupportRevoke(rows, evicted),
       total: active.length,
       ready: active.length - missing.length,
-      waitingOn: missing.map((r) => r.displayName || 'Member'),
+      waitingOn: missing.map(memberName),
       // Who can actually be hard-revoked yet. A member that has not been online since
       // arming has no binding, so removing them only HIDES them - the UI should not
       // promise more than that.
-      unbound: active.filter((r) => typeof r._w !== 'string').map((r) => r.displayName || 'Member'),
+      unbound: active.filter((r) => typeof r._w !== 'string').map(memberName),
     }
   },
 
@@ -1483,7 +1491,7 @@ const methods = {
     if (!Object.keys(ev).length) return []
     const out = []
     for await (const { value } of base.view.createReadStream(MEMBER_RANGE)) {
-      if (value && value.pubkey && ev[value.pubkey]) out.push({ pubkey: value.pubkey, displayName: value.displayName || 'Member', avatar: resolveAvatarCached(ctx, value), at: ev[value.pubkey].at || 0 })
+      if (value && value.pubkey && ev[value.pubkey]) out.push({ pubkey: value.pubkey, displayName: memberName(value), avatar: resolveAvatarCached(ctx, value), at: ev[value.pubkey].at || 0 })
     }
     return out
   },
@@ -2232,7 +2240,7 @@ const methods = {
       out[l.id] = {
         open: rows.filter((it) => !it.checked).length,
         total: rows.length,
-        lines: ordered.slice(0, 8).map((it) => ({ text: String(it.text || ''), checked: !!it.checked })),
+        lines: ordered.slice(0, 8).map((it) => ({ text: shownText(it.text), checked: !!it.checked })),
         photos,
       }
     }
@@ -2269,7 +2277,7 @@ const methods = {
     await base.update()
     const out = []
     for await (const { value } of base.view.createReadStream(LIST_RANGE)) {
-      if (value && !value.deleted) out.push(value)
+      if (value && !value.deleted) out.push(shownList(value))
     }
     return out
   },
@@ -2310,7 +2318,7 @@ const methods = {
           // One chore for several people counts once, as it shows in the list.
           const open = collapseCrews(items, mine).filter((it) => !it.checked).length
           if (open > 0) {
-            lists.push({ groupId, listId: list.id, name: String(list.name || ''), kind: list.kind || 'list', open })
+            lists.push({ groupId, listId: list.id, name: shownText(list.name), kind: list.kind || 'list', open })
             total += open
           }
         }
@@ -2582,7 +2590,7 @@ const methods = {
             for (const t of times) {
               out.push({
                 key: repeats ? `${itemKey(listId, it.id)}@${t}` : itemKey(listId, it.id), groupId, listId, itemId: it.id,
-                text: String(it.text || 'an item'), listName: String(list.name || 'a list'),
+                text: shownText(it.text) || 'an item', listName: shownText(list.name) || 'a list',
                 kind: list.kind || 'list', remindAt: t,
               })
             }
@@ -2627,9 +2635,10 @@ const methods = {
     const out = []
     for await (const { value } of base.view.createReadStream(itemRange(listId))) {
       if (!value || value.deleted) continue
+      const row = shownItem(value)
       out.push(normalizeRepeat(value.repeat)
-        ? { ...value, checked: effectiveChecked(value, now), nextDueAt: nextDueAt(value, now) }
-        : value)
+        ? { ...row, checked: effectiveChecked(value, now), nextDueAt: nextDueAt(value, now) }
+        : row)
     }
     // Items with a photo this device does not hold yet: download in the background.
     prefetchRows(ctx, groupId, out)

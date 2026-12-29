@@ -68,6 +68,10 @@ const LIST_RANGE = { gt: 'list:', lt: 'list:~' }
 const MEMBER_RANGE = { gt: 'member:', lt: 'member:~' }
 const { sameIdentityKeys, identityRootOf } = require('./memberIdentity')
 const { occurrencesAfter, scheduleOf, periodStartOf, nextPeriodStart } = require('./repeatTime')
+const { shownText, PERSON_MAX } = require('./shownText')
+
+// A writer core key in hex. Capitals count, as they always did.
+const WRITER_KEY = /^[0-9a-f]{64}$/i
 
 // Does `candidate` prove the same identity root as `ownerPubkey`? The gate on the
 // same-identity ownership transfer in the `space` branch, and - since 2026-07-31 -
@@ -130,6 +134,28 @@ function normalizeNotifyMode (m) { return NOTIFY_MODES.includes(m) ? m : null }
 function effectiveNotifyMode (list) {
   if (!list) return 'off'
   return normalizeNotifyMode(list.notifyOnComplete) || (list.kind === 'chore' ? 'done' : 'off')
+}
+
+// A ROW COUNTS ONLY IN THE PLACE IT WAS WRITTEN FOR: under the key its own ids
+// name, and in its own space. `gid` is the space a `space` or member row was written
+// for. Rows from versions before it have none and still count, except that once the
+// stored `space` row (`existing`) has one, the next one needs it too. Every version
+// edits that row by spreading it, so the field stays.
+//
+// NO CAPABILITY FLAG, unlike revokeV1: a row written by any released version fits,
+// so old and new peers store the same data in normal use. DECISIONS.md 2026-12-29.
+function rowFitsKey (key, v, groupId, existing) {
+  if (!v || typeof v !== 'object') return false
+  if (v.gid !== undefined && v.gid !== groupId) return false
+  if (key === 'space') {
+    if (existing && existing.gid !== undefined && v.gid === undefined) return false
+    return typeof v.owner === 'string' && v.id === undefined && v.listId === undefined && v.displayName === undefined
+  }
+  // No name needed on a member row: leaving before the first publish writes one without.
+  if (key.startsWith('member:')) return v.id === undefined && v.listId === undefined && v.owner === undefined
+  if (key.startsWith('list:')) return key === listKey(v.id) && v.listId === undefined
+  if (key.startsWith('item:')) return key === itemKey(v.listId, v.id)
+  return false
 }
 
 // Accept / reject decision for a list:, item:, or member: row. Pure: takes the
@@ -299,7 +325,7 @@ async function maybePromoteOwnDevice (ctx, view, row) {
   // Split out from the pubkey check so the log distinguishes them: no `_w` means the
   // writer binding was never recorded, i.e. the space is not revokeV1-armed or this
   // row predates arming - a completely different fix from a failing identity proof.
-  if (typeof row._w !== 'string') { promoteMark(ctx, 'no-writer-key', { pk }); return }
+  if (typeof row._w !== 'string' || !WRITER_KEY.test(row._w)) { promoteMark(ctx, 'no-writer-key', { pk }); return }
 
   const meta = (await view.get('space'))?.value
   if (!meta) { promoteMark(ctx, 'no-space-row', { pk }); return }
@@ -336,6 +362,7 @@ async function applyListOp (op, ctx) {
     if (!v || typeof v !== 'object' || typeof v.pubkey !== 'string' || typeof v.updatedAt !== 'number') return
     if (!verifyValue(v)) return
     const existing = (await view.get('space'))?.value
+    if (!rowFitsKey(op.key, v, groupId, existing)) return
     if (!existing) {
       if (v.owner !== v.pubkey) return // the claimant must name themselves owner
       await view.put('space', v)
@@ -377,7 +404,7 @@ async function applyListOp (op, ctx) {
     return
   }
 
-  if (!inNamespace(op.key)) return
+  if (!inNamespace(op.key) || !rowFitsKey(op.key, op.value, groupId)) return
   const existing = (await view.get(op.key))?.value
   if (rowApplyDecision(op.key, op.value, existing) === 'accept') {
     let value = op.value
@@ -482,7 +509,7 @@ async function maybeNotify (ctx, key, value, existing) {
   if (mine.has(value.pubkey)) return
   if (key.startsWith('member:')) {
     // A member row we have never seen before = someone joined the space.
-    if (!existing) { try { emit('notify:joined', { name: String(value.displayName || 'Someone'), pubkey: value.pubkey, groupId }) } catch {} }
+    if (!existing) { try { emit('notify:joined', { name: shownText(value.displayName, PERSON_MAX) || 'Someone', pubkey: value.pubkey, groupId }) } catch {} }
     return
   }
   // Someone assigned an item OR a whole list to me (and it was not already mine).
@@ -503,7 +530,7 @@ async function maybeNotify (ctx, key, value, existing) {
     const wasMine = !!existing && mine.has(existing.assignee)
     if (!wasMine) {
       const kind = isItem ? 'item' : 'list'
-      const text = String((isItem ? value.text : value.name) || (isItem ? 'an item' : 'a list'))
+      const text = shownText(isItem ? value.text : value.name) || (isItem ? 'an item' : 'a list')
       // item key = item:{listId}:{itemId}; list key = list:{listId}
       const listId = isItem ? key.split(':')[1] : key.slice('list:'.length)
       try { emit('notify:assigned', { kind, text, by: value.pubkey, groupId, listId }) } catch {}
@@ -529,9 +556,9 @@ async function maybeNotify (ctx, key, value, existing) {
     // fixed with the same key set.
     if (list && !list.deleted && typeof list.createdBy === 'string' && mine.has(list.createdBy)) {
       const mode = effectiveNotifyMode(list)
-      const base = { listName: String(list.name || 'a list'), kind: list.kind || 'list', by: value.pubkey, groupId, listId }
+      const base = { listName: shownText(list.name) || 'a list', kind: list.kind || 'list', by: value.pubkey, groupId, listId }
       if (mode === 'each') {
-        try { emit('notify:completed', { ...base, allDone: false, item: String(value.text || 'an item') }) } catch {}
+        try { emit('notify:completed', { ...base, allDone: false, item: shownText(value.text) || 'an item' }) } catch {}
       } else if (mode === 'done') {
         let anyOpen = false
         // effectiveChecked: without it a list of weekly chores reads as all-done

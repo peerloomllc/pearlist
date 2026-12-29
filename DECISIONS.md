@@ -2,6 +2,28 @@
 
 Append-only, newest on top. See Constitution §4.
 
+## 2026-12-29 - A row counts only under its own key and in its own space
+Tier: T3. Proposal approved by Tim 2026-12-29.
+Context: every phone decides by itself whether a row counts, so all of them need the
+same rule for where a row belongs.
+Decision: `rowFitsKey` in listWire.js. A list or item row must name the ids in its
+key, a member row carries no list, item or owner fields and a `space` row must name
+an owner. `space` and member rows also get `gid`, the space they were written for:
+another `gid` never counts, and once the stored `space` row has one, a row without
+it does not count either. putRow and publishMember add it. The owner's phone adds it
+to an older space once, in `spaces:list`.
+NO CAPABILITY FLAG, unlike revokeV1. The rows of v1.0.0 to v1.1.25 all fit, so old
+and new peers store the same data in normal use (three real Autobase peers, each on
+v1.1.25 or the new rules, with 120 more items and a restart). The rule applies as
+soon as a phone updates.
+Consequences: a new build must keep writing the space row by spreading the stored
+one, or `gid` is lost and the write is dropped. If device linking is ever switched
+on, an owner's second phone on a version before this one could write a space row
+without `gid` that updated peers drop: require this version first.
+Also: `_w` must be 64 hex characters before it is used as a writer key, and names
+and texts from other devices leave the worklet as strings of limited length
+(shownText.js), with the stored rows unchanged.
+
 ## 2026-12-10 - One chore for several people as linked copies
 Tier: T2. Proposal: proposals/2026-12-10-chores-for-several-people.md (approved by
 Tim 2026-12-10). Issue #276.

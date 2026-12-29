@@ -182,7 +182,7 @@ test('WITH promoteV1 the owner\'s own second phone signs, and the creator become
   await settle([owner, mine, mate], 3000)
   assert.equal(owner.base.writable, false, 'the creator is genuinely cut off')
 
-  await put(mine, B, 'list:l1', { listId: 'l1', name: 'Groceries' })
+  await put(mine, B, 'list:l1', { id: 'l1', name: 'Groceries' })
   await settle([owner, mine, mate], 3000)
   assert.equal((await mate.base.view.get('list:l1'))?.value?.name, 'Groceries',
     'the household keeps working with the creator gone')

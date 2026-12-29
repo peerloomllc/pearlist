@@ -170,15 +170,16 @@ async function put (peer, dev, key, value) {
 }
 
 const itemKeyOf = (dev, i) => `item:l1:${dev.pubkey}:${String(i).padStart(10, '0')}`
+const itemIds = (dev, i) => ({ listId: 'l1', id: `${dev.pubkey}:${String(i).padStart(10, '0')}` })
 
 // Ten alternating writes, the "household keeps using the app" workload. Returns
 // nothing; callers assert convergence themselves.
 async function tenWrites (owner, A, other, B) {
-  await put(owner, A, 'list:l1', { listId: 'l1', name: 'Groceries' })
+  await put(owner, A, 'list:l1', { id: 'l1', name: 'Groceries' })
   await settle([owner, other])
   for (let i = 1; i <= 5; i++) {
-    await put(owner, A, itemKeyOf(A, i), { listId: 'l1', text: 'a' + i })
-    await put(other, B, itemKeyOf(B, i), { listId: 'l1', text: 'b' + i })
+    await put(owner, A, itemKeyOf(A, i), { ...itemIds(A, i), text: 'a' + i })
+    await put(other, B, itemKeyOf(B, i), { ...itemIds(B, i), text: 'b' + i })
     await settle([owner, other], 600)
   }
   await settle([owner, other], 2000)
@@ -274,19 +275,19 @@ test('HAZARD 1b: the ANCIENT peer still READS and still EDITS lists and items', 
   await settle([owner, old])
 
   // Owner writes a list and an item; the old peer must SEE both.
-  await put(owner, A, 'list:l1', { listId: 'l1', name: 'Groceries' })
-  await put(owner, A, itemKeyOf(A, 1), { listId: 'l1', text: 'milk' })
+  await put(owner, A, 'list:l1', { id: 'l1', name: 'Groceries' })
+  await put(owner, A, itemKeyOf(A, 1), { ...itemIds(A, 1), text: 'milk' })
   await settle([owner, old])
   assert.equal((await old.base.view.get('list:l1'))?.value?.name, 'Groceries', 'old peer READS the list')
   assert.equal((await old.base.view.get(itemKeyOf(A, 1)))?.value?.text, 'milk', 'old peer READS the item')
 
   // The old peer writes; the owner must SEE it.
-  await put(old, B, itemKeyOf(B, 1), { listId: 'l1', text: 'bread' })
+  await put(old, B, itemKeyOf(B, 1), { ...itemIds(B, 1), text: 'bread' })
   await settle([owner, old])
   assert.equal((await owner.base.view.get(itemKeyOf(B, 1)))?.value?.text, 'bread', 'old peer EDITS and it lands')
 
   // And an owner edit of the old peer's item converges back.
-  await put(owner, A, itemKeyOf(B, 1), { listId: 'l1', text: 'bread', checked: true })
+  await put(owner, A, itemKeyOf(B, 1), { ...itemIds(B, 1), text: 'bread', checked: true })
   await settle([owner, old])
   assert.equal((await old.base.view.get(itemKeyOf(B, 1)))?.value?.checked, true, 'list state still converges')
 
