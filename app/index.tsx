@@ -1261,6 +1261,9 @@ export default function Shell () {
         originWhitelist={['*']}
         javaScriptEnabled
         domStorageEnabled
+        // iPhone: lets the page open the keyboard itself, for the next item after the
+        // quantity sheet.
+        keyboardDisplayRequiresUserAction={false}
         // In-WebView camera for the QR scanner (getUserMedia). Not in PearCircle
         // (it scans natively); the https://localhost/ baseUrl gives the secure
         // context getUserMedia requires.

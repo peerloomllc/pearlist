@@ -97,7 +97,7 @@ const mockMethods = {
   'identity:get': async () => ({ pubkey: MOCK_SELF }),
   'group:create': async ({ name }) => {
     const groupId = rid(22)
-    const inviteKey = 'mock-' + groupId
+    const inviteKey = btoa(JSON.stringify({ groupId, groupKey: rid(64), encryptionKey: rid(64), bootstrap: rid(64), name })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
     mock.groups.set(groupId, newGroup(groupId, name || 'Household', inviteKey, true))
     return { groupId, inviteKey }
   },
