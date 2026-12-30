@@ -452,6 +452,8 @@ const _pending = new Map<number, (msg: any) => void>()
 let _nextId = 1
 const CALL_TIMED_OUT = Symbol('call-timeout')
 
+let _shared: ReturnType<typeof takeShared> = null
+
 function sendToWorklet (msg: object) {
   _worklet?.IPC.write(b4a.from(JSON.stringify(msg) + '\n'))
 }
@@ -1096,10 +1098,18 @@ export default function Shell () {
         // The phone's light or dark setting, for the UI's 'Match phone' theme.
         // Changes arrive as the 'shell:colorScheme' event (see the effect below).
         // Something shared into PearList from another app (Android). The UI asks
-        // once it is ready and again on each 'shell:shared'; the module hands a
-        // share over once, so a second ask gets null.
+        // once it is ready and again on each 'shell:shared'. The module hands a share
+        // over once, so it is kept here until the UI says it was saved or cancelled:
+        // the page may be loaded again in between (see onRenderProcessGone), and then
+        // asks with pageLoaded.
         case 'shell:share:take': {
-          return reply(id, takeShared())
+          const fresh = takeShared()
+          if (fresh) _shared = fresh
+          return reply(id, fresh ?? (args?.pageLoaded ? _shared : null))
+        }
+        case 'shell:share:done': {
+          _shared = null
+          return reply(id, { ok: true })
         }
         case 'shell:colorScheme:get': {
           return reply(id, { scheme: Appearance.getColorScheme() === 'light' ? 'light' : 'dark' })
