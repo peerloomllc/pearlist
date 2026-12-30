@@ -24,6 +24,7 @@ const { getDeviceLink, currentDeviceLink, setPhoneName, DEVICE_LINK_ENABLED, par
 const { decideProfileMirror, shouldFetchAvatar } = require('./profileSync')
 const { photoMethods, prefetchRows, notePhotos } = require('./photos')
 const seeders = require('./seeders')
+const { awayFrom } = require('./contact')
 const { crewOf, crewMates, planCrew, copyFor, collapseCrews, savedCrews, withCrew, withoutCrew } = require('./crews')
 
 // Offline keyword aisle classifier for the worklet-side ai:categorize methods.
@@ -1149,6 +1150,7 @@ const methods = {
       conns: (ctx.swarm && ctx.swarm.connections && ctx.swarm.connections.size) || 0,
       members,
       lists,
+      away: await awayFrom(ctx, groupId),
     }
   },
 

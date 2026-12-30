@@ -91,4 +91,21 @@ function onlyOnThisPhone ({ members, lists, seeders }) {
   return members.length === 1 && lists.length >= 3 && !!seeders && seeders.length === 0
 }
 
-module.exports = { syncTrouble, onlyOnThisPhone }
+function agoText (ms) {
+  const min = Math.floor(ms / 60000)
+  if (min < 1) return 'just now'
+  const [n, unit] = min < 60 ? [min, 'minute'] : min < 24 * 60 ? [Math.floor(min / 60), 'hour'] : [Math.floor(min / (24 * 60)), 'day']
+  return `${n} ${unit}${n === 1 ? '' : 's'} ago`
+}
+
+// The quiet line under a list's title while no other phone and no seeder is connected.
+// `status.away` (src/contact.js) is null while one is, and for the first seconds without.
+// "Last update" is when this phone was last connected: until then everything arrived.
+function awayText (status, members, now) {
+  if (!status || !status.writable || !status.away || members.length < 2) return null
+  const { at, unsent } = status.away
+  if (!at) return 'Not connected'
+  return `Not connected. Last update ${agoText(now - at)}` + (unsent ? '.\nYour latest changes are not sent yet.' : '')
+}
+
+module.exports = { syncTrouble, onlyOnThisPhone, awayText }

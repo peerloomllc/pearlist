@@ -6,7 +6,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 
-const { syncTrouble, onlyOnThisPhone } = require('../src/syncStatus')
+const { syncTrouble, onlyOnThisPhone, awayText } = require('../src/syncStatus')
 
 const status = (over = {}) => ({ writable: true, conns: 0, members: 0, lists: 0, ...over })
 
@@ -129,4 +129,24 @@ test('"only on this phone": one member, three lists and no seeder', () => {
   for (const other of [{ members: [] }, { members: [{}, {}] }, { lists: [{}, {}] }, { seeders: [{}] }, { seeders: null }]) {
     assert.equal(onlyOnThisPhone({ ...alone, ...other }), false, JSON.stringify(other))
   }
+})
+
+test('the quiet line: only without contact, only in a space with others', () => {
+  const now = 1e12
+  const two = [{}, {}]
+  const away = (over) => status({ away: { at: now - 2 * 3600e3, unsent: false, ...over } })
+  assert.equal(awayText(away(), two, now), 'Not connected. Last update 2 hours ago')
+  assert.equal(awayText(away({ unsent: true }), two, now), 'Not connected. Last update 2 hours ago.\nYour latest changes are not sent yet.')
+  assert.equal(awayText(away({ at: null }), two, now), 'Not connected')
+  assert.equal(awayText(status({ away: null }), two, now), null, 'connected')
+  assert.equal(awayText(away(), [{}], now), null, 'a space only you are in')
+  assert.equal(awayText({ ...away(), writable: false }, two, now), null, 'syncTrouble speaks then')
+  assert.equal(awayText(null, two, now), null)
+})
+
+test('the quiet line says how long ago in one unit', () => {
+  const now = 1e12
+  const ago = (ms) => awayText(status({ away: { at: now - ms, unsent: false } }), [{}, {}], now).replace('Not connected. Last update ', '')
+  assert.deepEqual([-5000, 59e3, 60e3, 59 * 60e3, 3600e3, 23.9 * 3600e3, 86400e3, 3 * 86400e3].map(ago),
+    ['just now', 'just now', '1 minute ago', '59 minutes ago', '1 hour ago', '23 hours ago', '1 day ago', '3 days ago'])
 })
