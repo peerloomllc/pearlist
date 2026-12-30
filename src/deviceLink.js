@@ -454,9 +454,17 @@ function makeGroupPlugin (ctx) {
 // engine's runtime via the method ctx. Flag-agnostic on purpose so a test can
 // drive it directly without touching the constant.
 let _dlPromise = null
+let _dl = null // the started instance, for callers that must not start it
 // Has something already constructed it? Asked by callers that may only JOIN an
 // active device-link session, never start one - see putProfileRecord.
 function isDeviceLinkStarted () { return !!_dlPromise }
+function currentDeviceLink () { return _dl }
+
+// This phone's name for the question on the other one, from the shell with
+// device:consumePairLink.
+let _phoneName = ''
+function setPhoneName (name) { _phoneName = typeof name === 'string' ? name : '' }
+
 function getDeviceLink (ctx) {
   // REFUSE TO START WHEN THE KEYSTORE IS UNREADABLE, because starting is what mints.
   //
@@ -490,6 +498,10 @@ function getDeviceLink (ctx) {
       mirror: makeMirror(ctx),
       groupPlugin: makeGroupPlugin(ctx),
       platform: '',
+      // The phone that already has the account asks before it links, and both show the
+      // same number (LinkConfirm in App.jsx).
+      confirmLink: true,
+      deviceName: () => _phoneName,
       // This device's CORE identity key, recorded on its roster row so "remove this
       // phone" can find that phone in the shared spaces too. The roster is keyed by
       // personal-base writer key and space member rows are keyed by identity pubkey;
@@ -512,6 +524,7 @@ function getDeviceLink (ctx) {
     await dl.start()
     // The engine closed while this was starting: stop what start opened.
     if (closed) { try { await dl.stop() } catch {} throw new Error('the engine closed') }
+    _dl = dl
     return dl
   })()
   p.catch(() => { if (_dlPromise === p) _dlPromise = null })
@@ -527,7 +540,7 @@ function getDeviceLink (ctx) {
     engine.close = async (...args) => {
       engine.close = close
       closed = true
-      if (_dlPromise === p) _dlPromise = null
+      if (_dlPromise === p) { _dlPromise = null; _dl = null }
       if (dl) { try { await dl.stop() } catch {} }
       return close(...args)
     }
@@ -535,7 +548,7 @@ function getDeviceLink (ctx) {
   return p
 }
 
-function _resetForTest () { _dlPromise = null; _attestCache = null; _mnemonic = null; _keystoreUnreadable = false }
+function _resetForTest () { _dlPromise = null; _dl = null; _attestCache = null; _mnemonic = null; _keystoreUnreadable = false }
 // The plugin is otherwise only reachable through device-link's internals; tests
 // drive it directly because its three legs are PearList's code, not the engine's.
 function _groupPluginForTest (ctx) { return makeGroupPlugin(ctx) }
@@ -571,4 +584,4 @@ async function attestSelf (devicePubkeyHex) {
   return proofHex
 }
 
-module.exports = { setProfileMirror, putProfileRecord, republishProfileOnce, profileRepublishList, REPUBLISH_TYPES, setSpaceMirror, putSpaceRecord, delSpaceRecord, SPACE_RECORD_KEY, isDeviceLinkStarted, isKeystoreUnreadable, attestSelf, getDeviceLink, DEVICE_LINK_ENABLED, provisionMnemonic, hasMnemonicInMemory, migrateLegacyMnemonic, LEGACY_MNEMONIC_KEY, parsePairLink, buildPairLink, setTrace, _trace: (n, d) => _trace(n, d), _safeEventData: safeEventData, _resetForTest, _groupPluginForTest, _recordsForTest: makeRecords }
+module.exports = { setProfileMirror, putProfileRecord, republishProfileOnce, profileRepublishList, REPUBLISH_TYPES, setSpaceMirror, putSpaceRecord, delSpaceRecord, SPACE_RECORD_KEY, isDeviceLinkStarted, currentDeviceLink, setPhoneName, isKeystoreUnreadable, attestSelf, getDeviceLink, DEVICE_LINK_ENABLED, provisionMnemonic, hasMnemonicInMemory, migrateLegacyMnemonic, LEGACY_MNEMONIC_KEY, parsePairLink, buildPairLink, setTrace, _trace: (n, d) => _trace(n, d), _safeEventData: safeEventData, _resetForTest, _groupPluginForTest, _recordsForTest: makeRecords }

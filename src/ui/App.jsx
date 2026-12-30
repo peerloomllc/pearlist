@@ -2573,6 +2573,13 @@ export default function App ({ onStartedOver }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => on('back', goBack), [])
 
+  // Linked, but the page was loaded again while it waited for the tap on the other
+  // phone, so nothing here is waiting for linkThisDevice any more.
+  const linkWaiting = useRef(false)
+  const afterLinkRef = useRef(null)
+  afterLinkRef.current = afterLink
+  useEffect(() => on('paired', (d) => { if (d?.role === 'secondary' && !linkWaiting.current) afterLinkRef.current().catch(() => {}) }), [])
+
   // iPhone has no system back gesture for a WebView: a swipe right that starts at
   // the left edge does what Android's back does.
   useEffect(() => {
@@ -2830,8 +2837,10 @@ export default function App ({ onStartedOver }) {
     //
     // `canStartOver` lets the sheet offer the way out. The wording stays here,
     // because this function is the only thing that knows which failure it was.
+    linkWaiting.current = true
     try {
-      await call('device:consumePairLink', { url })
+      const r = await call('device:consumePairLink', { url })
+      if (r?.cancelled) return false
     } catch (e) {
       if (/another pair session in progress/i.test(e?.message || '')) {
         const err = new Error('A previous pairing attempt is still open on this phone. Start over to cancel it and try this link again.')
@@ -2839,7 +2848,11 @@ export default function App ({ onStartedOver }) {
         throw err
       }
       throw e
-    }
+    } finally { linkWaiting.current = false }
+    await afterLink()
+  }
+
+  async function afterLink () {
     // ANNOUNCE OUR PER-SPACE WRITER KEYS. Only matters for a phone that was
     // REMOVED and is coming back: its space writer key was revoked, and seedGroups
     // skips a space it never left, so nothing would ever re-grant it. It would land
@@ -3940,7 +3953,7 @@ function PairLinkSheet ({ open, url, onClose }) {
         Only for a phone you own.
       </p>
       <p style={{ color: c.text.secondary, fontSize: 14, fontWeight: 300, textAlign: 'center', margin: `0 0 ${sp.base}px` }}>
-        This link hands over your identity - anyone who uses it becomes you, in every space you are in. Scan it on your other phone, or copy it across. It expires shortly.
+        Scan it on your other phone, or copy it across. This phone then asks before it links, and both show the same number. The other phone becomes you, in every space you are in. The link works for 15 minutes.
       </p>
       <div style={{ display: 'flex', justifyContent: 'center', marginBottom: sp.base }}>
         {url ? <QrImage text={url} size={200} /> : null}
@@ -3987,7 +4000,8 @@ function LinkDeviceSheet ({ open, onClose, onLink }) {
     //
     // onLink owns the wording: it is the only thing that knows whether this was
     // the wrong kind of link, an expired one, or a pairing that never completed.
-    try { await onLink(v) } catch (e) {
+    // false: cancelled on the "Almost done" pop-up (LinkConfirm).
+    try { if (await onLink(v) === false) setBusy(false) } catch (e) {
       setBusy(false)
       setError(terminated(e.message || String(e)))
       setStuck(!!e?.canStartOver)
@@ -5124,7 +5138,7 @@ function Setting ({ title, about, aboutLink, control, extra, first, alignTop, on
 
 // The seeder section's modal: a question with two buttons, a spinner while
 // something runs, or a result with one button. The same design as PearCircle's.
-function SeederModal ({ title, text, busy = false, confirmLabel, danger = false, onConfirm, onClose, closeLabel = 'Cancel' }) {
+function SeederModal ({ title, text, extra = null, busy = false, confirmLabel, danger = false, onConfirm, onClose, closeLabel = 'Cancel' }) {
   useBackLayer(!busy && !!onClose, onClose)
   return (
     <div data-testid='seeder-modal' style={{ position: 'fixed', inset: 0, zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.6)', padding: sp.lg }}>
@@ -5135,6 +5149,7 @@ function SeederModal ({ title, text, busy = false, confirmLabel, danger = false,
         )}
         <div style={{ color: c.text.primary, fontSize: 18, fontWeight: 400, marginBottom: text ? sp.sm : 0 }}>{title}</div>
         {text && <div style={{ color: c.text.secondary, fontSize: 14, fontWeight: 300, lineHeight: 1.5 }}>{text}</div>}
+        {extra && <div style={{ marginTop: sp.md }}>{extra}</div>}
         {!busy && (onConfirm || onClose) && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: sp.sm, marginTop: sp.lg }}>
             {onConfirm && <Button variant={danger ? 'danger' : 'primary'} onClick={onConfirm}>{confirmLabel}</Button>}
@@ -5144,6 +5159,44 @@ function SeederModal ({ title, text, busy = false, confirmLabel, danger = false,
       </div>
     </div>
   )
+}
+
+// Linking another phone. The phone that already has the account asks before it hands
+// anything over, and both phones show the same number. Rendered once in main.jsx: the
+// question can come on any screen, and the page may have been loaded again since
+// (device:pairingStatus).
+const LINK_FAILED = {
+  update: 'Update PearList on your other phone, then try again with a new code. Nothing was shared.',
+  tries: 'That code was tried too many times, so it no longer works. Try again with a new code.',
+  lost: 'The connection was lost. Try again with a new code.',
+}
+export function LinkConfirm () {
+  const [ask, setAsk] = useState(null) // the phone with the account: { id, name, number }
+  const [number, setNumber] = useState(null) // the new phone
+  const [info, setInfo] = useState(null)
+  useEffect(() => {
+    call('device:pairingStatus').then((s) => { if (s?.confirm) setAsk(s.confirm); if (s?.number) setNumber(s.number) }).catch(() => {})
+    const offs = [
+      on('pairingConfirm', (q) => { haptic('light'); setInfo(null); setAsk(q) }),
+      on('pairingConfirmGone', (d) => setAsk((a) => (a && a.id === d.id ? null : a))),
+      on('pairingNumber', (d) => setNumber(d.number)),
+      on('paired', (d) => { if (d?.role === 'primary') haptic('success') }),
+      on('pairingFailed', (d) => { if (LINK_FAILED[d?.code]) setInfo({ title: 'Could not link', text: LINK_FAILED[d.code] }) }),
+    ]
+    return () => offs.forEach((off) => off())
+  }, [])
+  const answer = async (yes) => {
+    const { id } = ask
+    setAsk(null)
+    const res = await call('device:answerPairing', { id, yes }).catch(() => null)
+    if (!yes) setInfo({ title: 'Code closed', text: 'Nothing was shared. Someone else may have seen the code, so it no longer works. Tap Pair in Settings for a new one.' })
+    else if (!res?.ok) setInfo({ title: 'Could not link', text: 'The other phone is no longer waiting. Try again.' })
+  }
+  const digits = (n) => <div data-testid='link-number' style={{ color: c.text.primary, fontSize: 34, fontWeight: 600, letterSpacing: 2, fontVariantNumeric: 'tabular-nums' }}>{n.slice(0, 3)} {n.slice(3)}</div>
+  if (ask) return <SeederModal title='Link this phone?' text={`${ask.name || 'Another phone'} wants to join your PearList. Only tap Link if it shows the same number:`} extra={digits(ask.number)} confirmLabel='Link' onConfirm={() => answer(true)} onClose={() => answer(false)} />
+  if (number) return <SeederModal title='Almost done' text='Check that your other phone shows the same number, then tap Link there.' extra={digits(number)} onClose={() => { setNumber(null); call('device:cancelPairing').catch(() => {}) }} />
+  if (info) return <SeederModal {...info} onClose={() => setInfo(null)} closeLabel='OK' />
+  return null
 }
 
 // Backing spaces up to a seeder (src/seeders.js). Off until a seeder is paired.
@@ -5279,6 +5332,16 @@ function ProfileView ({ profile, theme, onTheme, autoCollapse, onAutoCollapse, s
     setDl(st)
   }, [])
   useEffect(() => { loadDevices() }, [loadDevices])
+  // Another phone used the link on screen, or it no longer works. LinkConfirm says
+  // which, so the sheet closes, and the list follows once the phone is linked.
+  useEffect(() => {
+    const offs = [
+      on('pairingConfirm', () => setPairUrl(null)),
+      on('pairingFailed', () => setPairUrl(null)),
+      on('linkedDevicesChanged', loadDevices),
+    ]
+    return () => offs.forEach((off) => off())
+  }, [loadDevices])
   async function pairDevice () {
     try {
       const { url } = await call('device:startPairing', {})
@@ -5293,7 +5356,7 @@ function ProfileView ({ profile, theme, onTheme, autoCollapse, onAutoCollapse, s
   // Throws on purpose: LinkDeviceSheet catches and shows the message, so the
   // error surfaces on the sheet the user is looking at rather than behind it.
   async function linkThisDevice (url) {
-    await onLinkDevice(url)
+    if (await onLinkDevice(url) === false) return false
     await loadDevices()
     // Pairing SEEDS the other phone's spaces onto this one, so the spaces list is
     // stale the moment this returns - same reason removeDevice re-reads it.
@@ -5491,8 +5554,8 @@ function ProfileView ({ profile, theme, onTheme, autoCollapse, onAutoCollapse, s
     'Photos on this phone': "Photos added to items in your spaces. Each phone keeps its own copy, so a photo shows even when the phone that took it is off. Photos of deleted items or lists, or from a space you left, are removed within the hour. A photo that was replaced or removed is kept for 7 days in case someone's edit brings it back. \"Save a copy\" does not include photos.",
     'Save a copy': "Saves every space you are in, with all their lists, to one file in a place you pick. Your lists only live on your household's phones, so this file is your copy if one is lost or wiped. Before you reset an old phone, save a copy here or invite the new phone to your spaces. It holds the lists only, with no names, members or invites, so it cannot let anyone into your spaces.",
     'Open a saved copy': "Opens a file from \"Save a copy\" and adds everything in it as new spaces you own. It never changes a space you are already in. Invite your household to the new spaces afterwards.",
-    'Your devices': "Pairing signs another phone or tablet in as you, with every space you are in. Only pair a device you own: anyone with the pairing link becomes you.",
-    'Link this phone': "Use this on the new phone. Start pairing on a phone you already use, then paste the link it shows here.",
+    'Your devices': "Pairing signs another phone or tablet in as you, with every space you are in. Only pair a device you own. This phone asks before it links, and both show the same number.",
+    'Link this phone': "Use this on the new phone. Start pairing on a phone you already use, then paste the link it shows here. Both phones show a number: when it is the same, tap Link on the other phone.",
   }
   async function commitAvatar (value) {
     setBusy(true)

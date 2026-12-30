@@ -134,5 +134,5 @@ test('a tapped invite asks first and the app has an error screen', () => {
   assert.ok(!/joinSpace|group:join/.test(handler), 'the link itself joins nothing')
   assert.equal(app.split('{joinQuestion}').length - 1, 2, 'on the first-run screen and in the app')
   assert.match(read('src/ui/main.jsx'), /<ErrorBoundary onLeave=\{forgetOpenList\}><Root \/><\/ErrorBoundary>/)
-  assert.match(read('src/ui/main.jsx'), /return <App /, 'Root is the app')
+  assert.match(read('src/ui/main.jsx'), /<App key=.*\n *<LinkConfirm \/>/, 'Root is the app and the linking question')
 })

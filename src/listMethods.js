@@ -20,7 +20,7 @@ const { buildBackup, parseBackup, backupFilename } = require('./spaceBackup')
 const relay = require('./relay')
 const { collapseMembers, sameIdentityKeys, identityRootOf, evictionTargets, setTrace: setMemberIdentityTrace } = require('./memberIdentity')
 const { noteErase, finishErasing } = require('./eraseSpace')
-const { getDeviceLink, DEVICE_LINK_ENABLED, parsePairLink, buildPairLink, provisionMnemonic, attestSelf, setProfileMirror, putProfileRecord, setSpaceMirror, putSpaceRecord, delSpaceRecord, _trace: _dlTrace } = require('./deviceLink')
+const { getDeviceLink, currentDeviceLink, setPhoneName, DEVICE_LINK_ENABLED, parsePairLink, buildPairLink, provisionMnemonic, attestSelf, setProfileMirror, putProfileRecord, setSpaceMirror, putSpaceRecord, delSpaceRecord, _trace: _dlTrace } = require('./deviceLink')
 const { decideProfileMirror, shouldFetchAvatar } = require('./profileSync')
 const { photoMethods, prefetchRows, notePhotos } = require('./photos')
 const seeders = require('./seeders')
@@ -1635,9 +1635,25 @@ const methods = {
         handshake: invite.handshakeHex,
         identity: invite.identityHex,
         expiresMs: invite.expiresAt,
+        v: invite.v,
       }),
       expiresAt: invite.expiresAt,
     }
+  },
+
+  // The question on the phone that already has the account, and the number on both
+  // (LinkConfirm in App.jsx). `confirm` is the open question, `number` is what the new
+  // phone shows. Read when the page was loaded again; never starts device-link.
+  'device:pairingStatus': async () => {
+    const dl = currentDeviceLink()
+    const { confirm = null, number = null } = dl ? dl.getPairingStatus() : {}
+    return { confirm, number }
+  },
+
+  // The person's answer to `pairingConfirm`. No closes the link for good.
+  'device:answerPairing': async ({ id, yes }, ctx) => {
+    const dl = await getDeviceLink(ctx)
+    return { ok: await dl.answerPairing(id, yes === true) }
   },
 
   'device:cancelPairing': async (_args, ctx) => {
@@ -1653,18 +1669,26 @@ const methods = {
   // Deliberately NOT wrapped in a timeout here: device-link expires its own
   // session, and a UI timeout on top would report failure while the handshake was
   // still in flight.
-  'device:consumePairLink': async ({ url }, ctx) => {
+  //
+  // The other phone asks first and shows `phoneName` there. Returns
+  // { cancelled: true } when the person cancels on this phone.
+  'device:consumePairLink': async ({ url, phoneName }, ctx) => {
     const dl = await getDeviceLink(ctx)
     const parsed = parsePairLink(String(url || ''))
     _dlTrace('dl:consumePairLink:parsed', { ok: parsed.ok, error: parsed.error })
     if (!parsed.ok) throw new Error('that does not look like a PearList device link')
+    setPhoneName(phoneName)
     try {
       await dl.consumePairLink(parsed)
     } catch (e) {
       // The failure mode that stalled 2026-07-28 was a consume that never
       // resolved OR rejected quietly. Trace both outcomes.
       _dlTrace('dl:consumePairLink:failed', { err: e?.message })
+      if (e?.code === 'stopped') return { cancelled: true }
+      if (/expired/.test(e?.message)) throw new Error('that link ran out. Tap Pair on your other phone for a new one')
       throw e
+    } finally {
+      ctx.emit('pairingNumber', { number: null })
     }
     _dlTrace('dl:consumePairLink:ok')
     return { ok: true, identityPublicKey: dl.identityPublicKeyHex }
