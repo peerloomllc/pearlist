@@ -25,6 +25,7 @@ const { decideProfileMirror, shouldFetchAvatar } = require('./profileSync')
 const { photoMethods, prefetchRows, notePhotos } = require('./photos')
 const seeders = require('./seeders')
 const { awayFrom } = require('./contact')
+const { clockGaps } = require('./clockGap')
 const { crewOf, crewMates, planCrew, copyFor, collapseCrews, savedCrews, withCrew, withoutCrew } = require('./crews')
 
 // Offline keyword aisle classifier for the worklet-side ai:categorize methods.
@@ -1151,6 +1152,7 @@ const methods = {
       members,
       lists,
       away: await awayFrom(ctx, groupId),
+      clock: clockGaps(mounted),
     }
   },
 

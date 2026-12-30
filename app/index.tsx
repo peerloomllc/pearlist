@@ -21,7 +21,7 @@ import * as SecureStore from 'expo-secure-store'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import * as Notifications from 'expo-notifications'
 import { requestLocalNetworkPermission } from '../modules/local-network'
-import { startBackgroundSync, stopBackgroundSync, bgSyncSupported } from '../modules/bg-sync'
+import { startBackgroundSync, stopBackgroundSync, bgSyncSupported, clockOffset } from '../modules/bg-sync'
 import { terminateWebViewRenderer } from '../modules/webview-recovery'
 import { saveTextFile, saveFileSupported } from '../modules/save-file'
 import { takeShared, onShared } from '../modules/share-intent'
@@ -1025,6 +1025,7 @@ export default function Shell () {
           const raw = await AsyncStorage.getItem('pearlist:theme')
           return reply(id, { theme: raw === 'light' ? 'light' : 'dark' })
         }
+        case 'shell:clock:get': return reply(id, { offset: clockOffset() })
         case 'shell:bgsync:get': {
           return reply(id, { supported: bgSyncSupported, limited: Platform.OS === 'android' && Platform.Version >= 35, enabled: await bgSyncEnabled() })
         }

@@ -7,6 +7,7 @@
 const { createGroupEngine } = require('@peerloom/core/engine')
 const Hyperswarm = require('hyperswarm')
 const { applyListOp } = require('./listWire')
+const { lookAtClock } = require('./clockGap')
 const { authorizeRevoke, admitWriter } = require('./revocation')
 const relay = require('./relay')
 const deviceLink = require('./deviceLink')
@@ -75,7 +76,10 @@ const engine = createGroupEngine({
   // the applyOps ctx itself and does not put `mark` in it, and the promotion gate
   // in listWire is unanswerable from a log without one. Threading it here keeps
   // the core signature alone and leaves every other caller (the tests) mark-free.
-  applyOps: (op, ctx) => applyListOp(op, { ...ctx, mark }),
+  applyOps: (op, ctx) => {
+    lookAtClock(engine.bases.get(ctx.groupId), op, ctx)
+    return applyListOp(op, { ...ctx, mark })
+  },
   methods: listMethods,
   mark,
   // Writer revocation (proposals/2026-07-13-writer-revocation.md). Both are inert

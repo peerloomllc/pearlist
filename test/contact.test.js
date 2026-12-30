@@ -1,6 +1,7 @@
 // What the line under a list's title knows (src/contact.js): contact per space, the time
-// it ended and whether this phone's changes reached another device. Real engines with
-// real stores on disk, joined by real encrypted connections.
+// it ended and whether this phone's changes reached another device. And what the entries
+// say about the clocks (src/clockGap.js). Real engines with real stores on disk, joined by
+// real encrypted connections.
 
 const test = require('node:test')
 const { after } = require('node:test')
@@ -12,6 +13,7 @@ const { createGroupEngine } = require('@peerloom/core/engine')
 const { applyListOp } = require('../src/listWire')
 const { authorizeRevoke, admitWriter } = require('../src/revocation')
 const { watchContact } = require('../src/contact')
+const { lookAtClock, clockGaps } = require('../src/clockGap')
 const listMethods = require('../src/listMethods')
 const { tmpDir, cleanupTmpDirs } = require('./helpers/tmpdir')
 after(cleanupTmpDirs)
@@ -24,7 +26,7 @@ async function until (fn, what, budget = 20000) {
 async function phone (t, dir = tmpDir('contact-'), graceMs = 300) {
   const swarm = new EventEmitter()
   swarm.connections = new Set(); swarm.join = () => ({ flushed: async () => {} }); swarm.leave = swarm.destroy = async () => {}
-  const engine = createGroupEngine({ appId: 'pearlist', corestore: new Corestore(dir), createSwarm: () => swarm, applyOps: applyListOp, methods: listMethods, authorizeRevoke, admitWriter })
+  const engine = createGroupEngine({ appId: 'pearlist', corestore: new Corestore(dir), createSwarm: () => swarm, applyOps: (op, ctx) => { lookAtClock(engine.bases.get(ctx.groupId), op, ctx); return applyListOp(op, ctx) }, methods: listMethods, authorizeRevoke, admitWriter })
   const out = []; const read = new EventEmitter(); let n = 0
   engine.start({ read, write: (b) => out.push(JSON.parse(b.toString())) })
   const call = async (method, args = {}) => {
@@ -146,4 +148,52 @@ test('a seeder counts: it holds the logs without being able to read them', async
   cutSeeder()
   await until(() => A.away(G), 'the line again')
   assert.equal((await A.away(G)).unsent, false, 'the seeder has it')
+})
+
+// Everything inside `fn` runs with the clock this far off. The phones share one process,
+// so they write and read one after the other, with the connection cut in between.
+async function withClock (off, fn) {
+  const real = Date.now
+  Date.now = () => real() + off
+  try { return await fn() } finally { Date.now = real }
+}
+
+for (const min of [20, -20]) {
+  test(`a clock ${min} minutes off shows in the entries, on both phones`, async (t) => {
+    const { A, B, G, cut, add, has } = await shared(t)
+    const [a, b] = [A, B].map((p) => Buffer.from(p.engine.identity.publicKey).toString('hex'))
+    const gap = (p, who) => { const g = clockGaps(p.engine.bases.get(G)).find((x) => x.pubkey === who); return g && Math.round(g.ms / 60000) }
+    await add(B, 'bread'); await until(() => has(A, 'bread'), 'bread on A')
+    await until(() => gap(A, b) === 0, 'the clocks agree')
+
+    cut()
+    await withClock(min * 60000, () => add(A, 'milk'))
+    const cut2 = connect(t, A, B)
+    await until(() => gap(B, a) === -min, 'B sees the difference')
+    cut2()
+    await add(B, 'eggs')
+    await withClock(min * 60000, async () => {
+      const cut3 = connect(t, A, B)
+      await until(() => gap(A, b) === min, 'A sees it too')
+      cut3()
+    })
+
+    connect(t, A, B)
+    await add(A, 'jam'); await add(B, 'tea')
+    await until(() => gap(B, a) === 0 && gap(A, b) === 0, 'the clocks agree again')
+  })
+}
+
+test('changes from a phone that was offline for a while say nothing about its clock', async (t) => {
+  const { A, B, G, add, has } = await withClock(-40 * 60000, async () => {
+    const s = await shared(t)
+    s.cut()
+    await s.add(s.B, 'written 40 minutes ago')
+    return s
+  })
+  await add(A, 'written now')
+  connect(t, A, B)
+  await until(() => has(A, 'written 40 minutes ago'), 'it arrives')
+  await sleep(300)
+  assert.deepEqual(clockGaps(A.engine.bases.get(G)).filter((g) => g.ms), [])
 })
