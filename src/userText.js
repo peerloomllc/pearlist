@@ -1,21 +1,8 @@
-// Turning a prefix plus an error into one properly-formed sentence for a user.
+// How a failure is worded for a person.
 //
-// The app used to build these by hand as `'Could not join: ' + e.message`, which
-// produced "Could not join: that does not look like an invite link" - a sentence
-// that starts capitalised, then does not. Fixing it at every call site would
-// have meant capitalising errors at the point they are THROWN, and most of them
-// are thrown in the worklet (listMethods.js) where they are technical strings
-// with other readers: logs, traces, and callers that match on them. Capitalising
-// at the point of DISPLAY fixes the whole class without touching any of that.
-//
-// Rules, deliberately few:
-//   - the prefix is capitalised and stripped of trailing punctuation
-//   - the message is capitalised and given a full stop if it lacks one
-//   - the two are joined with '. ', not ': ', so each half is a real sentence
-//   - a missing or empty message degrades to just the prefix, never "Prefix. ."
-//
-// Its own module so the formatting is unit-tested rather than eyeballed across
-// ~18 call sites, same reasoning as syncStatus.js.
+// Most errors are thrown in the worklet (listMethods.js), where they are technical
+// strings with other readers: logs, traces and callers that match on them. So the
+// wording happens at the point of DISPLAY, here.
 
 // Capitalise the first character, leaving the rest alone. NOT a title-caser and
 // not a lower-caser: "That is a space invite" and "PearList could not start"
@@ -34,18 +21,26 @@ function terminated (text) {
   return /[.!?…]$/.test(s) ? s : s + '.'
 }
 
-// `problem('Could not join', err)` -> "Could not join. That does not look like an
-// invite link." Takes an Error, a string, or anything with a .message.
-function problem (prefix, err) {
-  const head = sentence(prefix).replace(/[\s.:;,-]+$/, '')
-  // Objects contribute ONLY their .message. Falling back to String(err) for an
-  // object renders "[object Object]" in front of a user, which is worse than
-  // saying nothing - a rejection carrying a bare {} should degrade to the prefix.
-  const raw = err == null ? '' : typeof err === 'object' ? (err.message || '') : err
-  const body = terminated(raw)
-  if (!head) return body
-  if (!body) return terminated(head)
-  return head + '. ' + body
+// Why something failed, as the text of a pop-up. Never the text of the system: an error
+// is shown as it is only when it was written for people (the app's own ones, from the
+// worklet, start with one of WRITTEN). Anything else goes to the console.
+const REASONS = [
+  [/no answer|not initialized/i, 'PearList is not answering. Close the app and open it again.'],
+  [/not writable/i, 'This phone cannot change this space yet. Open PearList on another phone that is in it, then try again.'],
+  [/not found|^unknown (group|space)/i, 'It is no longer there. Someone may have deleted it.'],
+  [/too large$/i, 'That picture is too large.'],
+  [/not readable as JSON/, 'That file is not a PearList backup.'],
+  [/^too many groups$/, 'There is no room for another group. Delete one first.'],
+]
+const WRITTEN = /^(that|this|the owner|only the owner|every member|a group|a note|paste the) /i
+
+function plainReason (err) {
+  const raw = String((err && err.message) || '').trim()
+  if (err && (err.code === 'NO_ANSWER' || err.code === 'BACKEND_DOWN')) return REASONS[0][1]
+  for (const [re, text] of REASONS) if (re.test(raw)) return text
+  const system = !!err && err.name && err.name !== 'Error' // TypeError, SyntaxError, NotReadableError
+  if (raw && !system && WRITTEN.test(raw)) return terminated(raw)
+  return 'Something went wrong. Try again.'
 }
 
-module.exports = { sentence, terminated, problem }
+module.exports = { sentence, terminated, plainReason }

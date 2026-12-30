@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { injectGlobalStyles, setTheme, loadTheme } from './theme.js'
-import App, { forgetOpenList, LinkConfirm } from './App.jsx'
+import App, { ConfirmHost, forgetOpenList, LinkConfirm } from './App.jsx'
 import ErrorBoundary from './ErrorBoundary.jsx'
 
 // Inject fonts + theme variables and apply the saved theme before first paint
@@ -17,6 +17,7 @@ function Root () {
     <>
       <App key={starts} onStartedOver={() => setStarts((n) => n + 1)} />
       <LinkConfirm />
+      <ConfirmHost />
     </>
   )
 }

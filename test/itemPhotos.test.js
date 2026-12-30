@@ -18,7 +18,7 @@ const { createGroupEngine } = require('@peerloom/core/engine')
 const { applyListOp } = require('../src/listWire')
 const { authorizeRevoke, admitWriter } = require('../src/revocation')
 const listMethods = require('../src/listMethods')
-const { liveSet, sweepDecision, parseImage, PHOTO_MAX_BYTES, REPLACED_GRACE_MS, _resetCaches } = require('../src/photos')
+const { liveSet, sweepDecision, parseImage, PHOTO_MAX_BYTES, REPLACED_GRACE_MS, UNDO_KEEP_MS, _resetCaches } = require('../src/photos')
 const { tmpDir, cleanupTmpDirs } = require('./helpers/tmpdir')
 
 after(cleanupTmpDirs)
@@ -230,6 +230,74 @@ test('the same photo on two items is stored once', async () => {
   h.cut(); await h.A.engine.close(); await h.B.engine.close()
 })
 
+test('liveSet: the photo of an item deleted a moment ago still counts as in use', () => {
+  const spaces = [{ groupId: 'g', mounted: true, lists: [{ id: 'L' }], items: [row('i1', 'h1', { deleted: true, updatedAt: 1000 })] }]
+  const during = liveSet(spaces, 1000 + UNDO_KEEP_MS - 1)
+  assert.equal(during.live.has('h1'), true)
+  assert.equal(during.deadItems.size, 0)
+  const after = liveSet(spaces, 1000 + UNDO_KEEP_MS)
+  assert.equal(after.live.has('h1'), false)
+  assert.equal(after.final.has('h1'), true)
+})
+
+test('Undo brings an item back with everything it had, on both phones', async () => {
+  const h = await household('ph14')
+  const at = { groupId: h.groupId, listId: h.listId }
+  const itemId = await addItem(h.A, h.groupId, h.listId, 'Noodles')
+  const pair = photoPair()
+  await h.A.call('item:setPhoto', { ...at, itemId, ...pair })
+  await h.A.call('item:edit', { ...at, itemId, qty: 3, note: 'the wide ones', url: 'https://example.com/noodles' })
+  await h.A.call('ai:categorize', { ...at, itemId })
+  await h.A.call('item:setRepeat', { ...at, itemId, repeat: 'weekly' })
+  await h.A.call('item:setReminder', { ...at, itemId, remindAt: Date.now() + DAY })
+  const before = await rowOf(h.A, h.groupId, h.listId, itemId)
+
+  const gone = await h.A.call('item:delete', { ...at, itemId })
+  assert.deepEqual(gone.itemIds, [itemId])
+  assert.equal((await h.A.call('photo:maintain', {})).cleared, 0, 'a clean-up in between leaves the photo')
+  const { itemIds: [back] } = await h.A.call('item:restore', { ...at, itemIds: gone.itemIds })
+  assert.notEqual(back, itemId, 'a deleted row never comes back, this is a new one')
+
+  const plain = ({ id, pubkey, sig, updatedAt, ...rest }) => rest // eslint-disable-line no-unused-vars
+  assert.deepEqual(plain(await rowOf(h.A, h.groupId, h.listId, back)), plain(before))
+  assert.equal(before.catBy, undefined, 'an aisle the app chose is not turned into one a person chose')
+  assert.equal(await until(async () => !!(await rowOf(h.B, h.groupId, h.listId, back))?.photo), true, 'it syncs')
+  _resetCaches()
+  assert.equal(await until(async () => (await h.B.call('item:getPhoto', { ...at, itemId: back, size: 'full' })) === pair.photo), true)
+  // The old row is final now, the bytes stay because the new one uses them.
+  assert.equal((await h.A.call('photo:maintain', { now: Date.now() + UNDO_KEEP_MS })).cleared, 0)
+  await assert.rejects(h.A.call('item:restore', { ...at, itemIds: [back] }), /item not found/, 'only a deleted item')
+  h.cut(); await h.A.engine.close(); await h.B.engine.close()
+})
+
+test('Undo after "Clear when checked" brings the item back unchecked', async () => {
+  const h = await household('ph15')
+  const at = { groupId: h.groupId, listId: h.listId }
+  const itemId = await addItem(h.A, h.groupId, h.listId, 'Bin bags')
+  await h.A.call('item:setRepeat', { ...at, itemId, repeat: 'weekly' })
+  await h.A.call('item:toggle', { ...at, itemId, checked: true })
+  await h.A.call('item:delete', { ...at, itemId })
+  const { itemIds: [back] } = await h.A.call('item:restore', { ...at, itemIds: [itemId], uncheck: true })
+  assert.equal((await rowOf(h.A, h.groupId, h.listId, back)).checked, false)
+  h.cut(); await h.A.engine.close(); await h.B.engine.close()
+})
+
+test('a chore given to several people is deleted and brought back as a whole', async () => {
+  const h = await household('ph16')
+  const at = { groupId: h.groupId, listId: h.listId }
+  const itemId = await addItem(h.A, h.groupId, h.listId, 'Tidy up')
+  const people = ['a'.repeat(64), 'b'.repeat(64), 'c'.repeat(64)]
+  await h.A.call('item:assignMany', { ...at, itemId, assignees: people })
+  const { itemIds } = await h.A.call('item:delete', { ...at, itemId, all: true })
+  assert.equal(itemIds.length, 3)
+  assert.equal((await h.A.call('item:getAll', at)).length, 0)
+  await h.A.call('item:restore', { ...at, itemIds })
+  const rows = await h.A.call('item:getAll', at)
+  assert.deepEqual(rows.map((r) => r.assignee).sort(), people)
+  assert.equal(new Set(rows.map((r) => r.crew)).size, 1, 'still one chore')
+  h.cut(); await h.A.engine.close(); await h.B.engine.close()
+})
+
 test('deleting an item clears its photo on both phones at the next sweep', async () => {
   const h = await household('ph4')
   const itemId = await addItem(h.A, h.groupId, h.listId, 'Kimchi')
@@ -240,8 +308,9 @@ test('deleting an item clears its photo on both phones at the next sweep', async
 
   await h.B.call('item:delete', { groupId: h.groupId, listId: h.listId, itemId })
   assert.equal(await until(async () => !(await rowOf(h.A, h.groupId, h.listId, itemId))), true, 'the delete syncs')
-  assert.equal((await h.A.call('photo:maintain', {})).cleared, 1)
-  assert.equal((await h.B.call('photo:maintain', {})).cleared, 1)
+  const now = Date.now() + UNDO_KEEP_MS
+  assert.equal((await h.A.call('photo:maintain', { now })).cleared, 1)
+  assert.equal((await h.B.call('photo:maintain', { now })).cleared, 1)
   assert.equal(await holds(h.A, photo.key, photo.id), false, "the author's own copy is gone")
   assert.equal(await holds(h.B, photo.key, photo.id), false, "the housemate's copy is gone")
   assert.equal(await holds(h.A, photo.tkey, photo.tid), false, 'and the thumbnail')
@@ -285,8 +354,8 @@ test('a replaced photo goes at once when its item is deleted afterwards', async 
   const cur = (await h.A.call('item:setPhoto', { groupId: h.groupId, listId: h.listId, itemId, ...photoPair() })).photo
   assert.equal((await h.A.call('photo:maintain', {})).cleared, 0, 'the replaced one is waiting')
   await h.A.call('item:delete', { groupId: h.groupId, listId: h.listId, itemId })
-  // No clock moved: a deleted item cannot come back, so neither can its old photo.
-  assert.equal((await h.A.call('photo:maintain', {})).cleared, 2)
+  // Only the time for Undo: after that a deleted item cannot come back, so neither can its old photo.
+  assert.equal((await h.A.call('photo:maintain', { now: Date.now() + UNDO_KEEP_MS })).cleared, 2)
   assert.equal(await holds(h.A, old.key, old.id), false)
   assert.equal(await holds(h.A, cur.key, cur.id), false)
   h.cut(); await h.A.engine.close(); await h.B.engine.close()
@@ -362,7 +431,7 @@ test('after a sweep the avatar is intact and the space still cold-starts with no
   await h.A.call('item:setPhoto', { groupId: h.groupId, listId: h.listId, itemId: keep, ...pair })
   await h.A.call('item:setPhoto', { groupId: h.groupId, listId: h.listId, itemId: gone, ...photoPair() })
   await h.A.call('item:delete', { groupId: h.groupId, listId: h.listId, itemId: gone })
-  assert.equal((await h.A.call('photo:maintain', {})).cleared, 1)
+  assert.equal((await h.A.call('photo:maintain', { now: Date.now() + UNDO_KEEP_MS })).cleared, 1)
   h.cut(); await h.A.engine.close(); await h.B.engine.close()
 
   // The founder restarts alone, which is the launch that hung in 1.0.9.

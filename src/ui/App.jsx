@@ -18,7 +18,7 @@ import { LIST_COLORS, normalizeColor, isPinned, normalizeLabels, spaceLabels, ha
 import { orderCards, moveCard } from '../cardOrder.js'
 import { addCategory } from '../addToGroup.js'
 import { pairLinkProblem } from '../linkShape.js'
-import { problem, terminated } from '../userText.js'
+import { plainReason, terminated } from '../userText.js'
 import { isMyRow, isMine, myDeviceKeys } from '../selfKeys.js'
 import { collapseCrews, crewOf } from '../crews.js'
 import { deviceRemovalMessage } from '../removalText.js'
@@ -342,7 +342,7 @@ function CopiedData ({ onStart }) {
   const [busy, setBusy] = useState(false)
   const start = (openCopy) => async () => {
     setBusy(true)
-    try { await onStart(openCopy) } catch (e) { alert(problem('Could not start', e)); setBusy(false) }
+    try { await onStart(openCopy) } catch (e) { fail('Could not start', e); setBusy(false) }
   }
   const line = { fontSize: 15, lineHeight: 1.5, color: c.text.secondary }
   return (
@@ -910,20 +910,17 @@ function QrImage ({ text, size = 200 }) {
 // In-WebView QR scanner: camera stream -> canvas frames -> jsQR decode. Works in
 // a browser and in a WebView once the shell grants camera permission. (The suite
 // uses a native scanner; this keeps scanning working before the shell exists.)
-function ScannerView ({ open, onClose, onDecode }) {
+function ScannerView ({ open, onClose, onDecode, what = 'invite' }) {
   useBackLayer(open, onClose)
   const videoRef = useRef(null)
-  const [error, setError] = useState(null)
   useEffect(() => {
     if (!open) return
-    setError(null)
     let stream = null; let raf = null; let cancelled = false
     const canvas = document.createElement('canvas')
     const ctx = canvas.getContext('2d', { willReadFrequently: true })
     const stop = () => { cancelled = true; if (raf) cancelAnimationFrame(raf); if (stream) stream.getTracks().forEach((t) => t.stop()) }
     ;(async () => {
       try {
-        if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera not available on this device')
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
         if (cancelled) { stream.getTracks().forEach((t) => t.stop()); return }
         const v = videoRef.current
@@ -943,7 +940,13 @@ function ScannerView ({ open, onClose, onDecode }) {
           raf = requestAnimationFrame(tick)
         }
         tick()
-      } catch (e) { setError(e?.message || 'Could not open the camera') }
+      } catch (e) {
+        if (cancelled) return
+        console.warn('[scanner] ' + (e?.message ?? e))
+        onClose()
+        if (e?.name === 'NotAllowedError') cameraBlocked(`You can also paste the ${what} link.`)
+        else notify('The camera did not start', 'Close other apps that use the camera and try again.')
+      }
     })()
     return stop
   }, [open])
@@ -954,9 +957,9 @@ function ScannerView ({ open, onClose, onDecode }) {
       <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
         <div style={{ width: 240, height: 240, border: `3px solid ${c.primary}`, borderRadius: r.lg }} />
       </div>
-      <button onClick={onClose} aria-label='Close scanner' style={{ position: 'absolute', top: sp.base, right: sp.base, width: 40, height: 40, borderRadius: '50%', border: 'none', background: 'rgba(0,0,0,0.5)', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><X size={20} weight='regular' /></button>
+      <button onClick={onClose} aria-label='Close scanner' style={{ position: 'absolute', top: `calc(var(--pear-safe-top) + ${sp.sm}px)`, right: sp.base, width: 44, height: 44, borderRadius: '50%', border: 'none', background: 'rgba(0,0,0,0.5)', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><X size={20} weight='regular' /></button>
       <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, textAlign: 'center', color: '#fff', fontSize: 14, padding: `${sp.xl}px ${sp.base}px`, background: 'linear-gradient(transparent, rgba(0,0,0,0.7))' }}>
-        {error || 'Point the camera at an invite QR code'}
+        Point the camera at the {what} QR code
       </div>
     </div>
   )
@@ -1090,12 +1093,12 @@ function ItemFlash ({ on }) {
   return <div style={{ position: 'absolute', inset: 0, zIndex: 3, pointerEvents: 'none', borderRadius: r.md, background: 'color-mix(in srgb, var(--color-primary) 32%, transparent)', animation: 'pearlist-flash 1.25s ease-in-out forwards' }} />
 }
 
-// Transient "Item deleted · Undo" toast, above the composer.
-function UndoToast ({ onUndo }) {
+// The "Item deleted · Undo" bar, above the composer and under every sheet.
+function UndoToast ({ count, onUndo }) {
   return (
-    <div style={{ position: 'fixed', left: '50%', bottom: 'calc(var(--pear-safe-bottom) + 84px)', transform: 'translateX(-50%)', zIndex: 130, maxWidth: 560, width: 'calc(100% - 24px)', background: c.surface.elevated, color: c.text.primary, padding: '10px 8px 10px 16px', borderRadius: r.lg, fontSize: 14, display: 'flex', alignItems: 'center', gap: sp.sm, boxShadow: '0 6px 20px rgba(0,0,0,0.45)', border: `1px solid ${c.border}` }}>
-      <span style={{ flex: 1 }}>Item deleted</span>
-      <button onClick={onUndo} style={{ background: 'none', border: 'none', color: c.primary, fontSize: 14, fontWeight: 500, cursor: 'pointer', padding: '4px 14px' }}>Undo</button>
+    <div role='status' style={{ position: 'fixed', left: '50%', bottom: 'calc(var(--pear-safe-bottom) + 84px)', transform: 'translateX(-50%)', zIndex: 90, maxWidth: 560, width: 'calc(100% - 24px)', background: c.surface.elevated, color: c.text.primary, padding: '0 4px 0 16px', borderRadius: r.lg, fontSize: 14, display: 'flex', alignItems: 'center', gap: sp.sm, boxShadow: '0 6px 20px rgba(0,0,0,0.45)', border: `1px solid ${c.border}` }}>
+      <span style={{ flex: 1 }}>{count === 1 ? 'Item deleted' : `${count} items deleted`}</span>
+      <button onClick={onUndo} style={{ minWidth: 64, height: 48, background: 'none', border: 'none', color: c.primary, fontSize: 14, fontWeight: 500, fontFamily: FONT, cursor: 'pointer' }}>Undo</button>
     </div>
   )
 }
@@ -1285,49 +1288,59 @@ function overrideFor (text) { try { return loadOverrides()[normItemText(text)] |
 function overrideCount () { try { return Object.keys(loadOverrides()).length } catch { return 0 } }
 function clearOverrides () { try { localStorage.removeItem(OVERRIDES_KEY) } catch {} }
 
-// Imperative confirm backed by a themed bottom sheet (ConfirmHost registers the
-// handler on mount), replacing the native window.confirm ("JavaScript" title).
-// Falls open to true if no host is mounted.
+// Every question and error in the app is the same centered card (PopUp), instead of
+// window.confirm and alert(), which an Android WebView titles "JavaScript".
+// ConfirmHost registers the handler on mount and is rendered once, in main.jsx.
 let _askConfirm = null
 function askConfirm (opts) { return _askConfirm ? _askConfirm(opts) : Promise.resolve(true) }
 
-// A themed ACKNOWLEDGEMENT - askConfirm with nothing to decide. Use instead of
-// alert() for anything the user is meant to read and act on.
-//
-// WHY IT EXISTS: an Android WebView renders alert() as a system dialog TITLED
-// "JavaScript", exactly as it does prompt(). LinkDeviceSheet was moved off alert()
-// for that reason on 2026-07-29, but the device REMOVAL path was missed, so the
-// last thing a person saw after cutting off a lost phone was a dialog labelled
-// "JavaScript" (seen on the TCL 2026-07-30). Falls through to alert() only when no
-// ConfirmHost is mounted, which is no worse than before.
+// The same card with nothing to decide: one OK button.
 function notify (title, message) {
-  if (!_askConfirm) { try { alert(message) } catch {} return Promise.resolve() }
-  return _askConfirm({ title, message, confirmLabel: 'OK', noCancel: true }).then(() => {})
+  return askConfirm({ title, message, confirmLabel: 'OK', noCancel: true }).then(() => {})
 }
 
-// Single themed confirm dialog for the whole app (see askConfirm). Rendered once.
-function ConfirmHost () {
-  const [state, setState] = useState(null)
-  useEffect(() => { _askConfirm = (opts) => new Promise((resolve) => setState({ ...opts, resolve })); return () => { _askConfirm = null } }, [])
-  const done = (v) => { const s = state; setState(null); s?.resolve(v) }
-  return (
-    // Above every other sheet: a confirmation is often asked FROM one (Remove photo
-    // from the photo menu over the item sheet), and ConfirmHost comes earlier in the
-    // page, so at the shared zIndex it opened hidden underneath them.
-    <BottomSheet open={!!state} onClose={() => done(false)} title={state?.title} z={200}>
-      <p style={{ color: c.text.secondary, fontSize: 14, fontWeight: 300, lineHeight: 1.5, margin: `0 0 ${sp.base}px` }}>{state?.message}</p>
-      {/* Equal-width buttons: the confirm and Cancel carry the same weight, so one
-          does not read as the obvious choice by size alone. Applies to every
-          askConfirm (Remove, Leave, Clear learned aisles...). */}
-      <div style={{ display: 'flex', gap: sp.sm }}>
-        <button onClick={() => done(true)} style={{ flex: 1, padding: '11px 14px', borderRadius: r.md, border: 'none', background: state?.danger ? c.error : c.primary, color: c.text.onPrimary, fontSize: 14, fontWeight: 500, cursor: 'pointer' }}>{state?.confirmLabel || 'Confirm'}</button>
-        {/* `noCancel` makes this an acknowledgement rather than a choice. Offering
-            "Cancel" on a notice invites the question "cancel what?" about
-            something that has already happened. */}
-        {state?.noCancel ? null : <button onClick={() => done(false)} style={{ flex: 1, padding: '11px 14px', borderRadius: r.md, border: `1px solid ${c.text.muted}`, background: 'transparent', color: c.text.secondary, fontSize: 14, cursor: 'pointer' }}>Cancel</button>}
-      </div>
-    </BottomSheet>
-  )
+// Something did not work: what, and why in plain words (userText.js). `more` is one
+// extra sentence for the person.
+function fail (title, err, more = '') {
+  console.warn('[failed] ' + title + ': ' + (err?.message ?? String(err)))
+  return notify(title, [plainReason(err), more].filter(Boolean).join(' '))
+}
+
+// The phone does not let the app do this, so the way out is the phone's settings.
+async function askForSettings (title, message) {
+  if (await askConfirm({ title, message, confirmLabel: 'Open Settings' })) call('shell:openSettings', {}).catch(() => {})
+}
+const cameraBlocked = (instead) => askForSettings('PearList cannot use the camera', `Allow the camera for PearList in your phone's settings. ${instead}`)
+const PICK_INSTEAD = 'You can also choose a photo you already have.'
+const notificationsBlocked = () => askForSettings('Notifications are off', "Allow notifications for PearList in your phone's settings.")
+
+// A call the person is waiting for. The worklet can be gone or busy after the phone
+// wakes up, and then `call` never answers.
+const NO_ANSWER_MS = 15000
+function ask (method, args) {
+  let timer
+  const late = new Promise((resolve, reject) => {
+    timer = setTimeout(() => reject(Object.assign(new Error('no answer to ' + method), { code: 'NO_ANSWER' })), NO_ANSWER_MS)
+  })
+  return Promise.race([call(method, args), late]).finally(() => clearTimeout(timer))
+}
+
+// Runs an action and shows the pop-up when it fails. Answers whether it worked.
+async function attempt (title, run) {
+  try { await run(); return true } catch (e) { fail(title, e); return false }
+}
+const change = (run) => attempt('Could not save that change', run)
+
+export function ConfirmHost () {
+  // In a row: a second one waits until the first is answered.
+  const [asked, setAsked] = useState([])
+  useEffect(() => { _askConfirm = (opts) => new Promise((resolve) => setAsked((all) => [...all, { ...opts, resolve, key: Math.random() }])); return () => { _askConfirm = null } }, [])
+  const now = asked[0]
+  if (!now) return null
+  const done = (v) => { setAsked((all) => all.filter((a) => a !== now)); now.resolve(v) }
+  return now.noCancel
+    ? <PopUp key={now.key} title={now.title} text={now.message} onClose={() => done(true)} closeLabel={now.confirmLabel} />
+    : <PopUp key={now.key} title={now.title} text={now.message} confirmLabel={now.confirmLabel} danger={now.danger} onConfirm={() => done(true)} onClose={() => done(false)} />
 }
 
 // Long-press drag controller for the grouped grocery view. Coexists with the
@@ -1771,18 +1784,18 @@ function NameSetup ({ profile, onDone, onLink }) {
     try {
       const animated = await animatedAvatar(file)
       if (animated) {
-        if (animated.size > AVATAR_MAX_BYTES) { alert(`That image is too large. Keep it under ${Math.round(AVATAR_MAX_BYTES / 1024 / 1024)} MB.`); return }
+        if (animated.size > AVATAR_MAX_BYTES) { notify('That picture is too large', `Keep it under ${Math.round(AVATAR_MAX_BYTES / 1024 / 1024)} MB.`); return }
         setAvatar(await readFileDataUrl(animated))
       } else {
         setAvatar(await compressToAvatar(await readFileDataUrl(file)))
       }
-    } catch { alert('Could not read that image.') }
+    } catch { notify('Could not read that picture', 'Try another one.') }
   }
   async function cont () {
     const n = name.trim(); if (!n) return
     setBusy(true)
     try { await call('profile:set', { displayName: n, avatar: avatar || undefined }); onDone() }
-    catch (e) { alert(problem('Could not save', e)); setBusy(false) }
+    catch (e) { fail('Could not save your name', e); setBusy(false) }
   }
   const hasAvatar = !!avatarSrc(avatar)
   return (
@@ -2059,7 +2072,7 @@ export default function App ({ onStartedOver }) {
   const [listPicker, setListPicker] = useState(null) // { listId, current } for assigning a whole list
   const [deleteTarget, setDeleteTarget] = useState(null) // space {groupId,name} pending delete confirm
   const [draft, setDraft] = useState('')       // add-item composer (list detail)
-  const [pendingUndo, setPendingUndo] = useState(null) // { snap, listId } for swipe-delete undo
+  const [pendingUndo, setPendingUndo] = useState(null) // the last delete: { ids, count, listId, uncheck }
   const [suggestions, setSuggestions] = useState([]) // item autocomplete from recents
   const [listDraft, setListDraft] = useState('') // add-list composer (lists overview)
   const composer = useRef(null)
@@ -2266,7 +2279,7 @@ export default function App ({ onStartedOver }) {
       }
     } catch (e) {
       setRepairRetried(true)
-      setBanner(problem('Could not open that space', e))
+      fail('Could not open that space', e)
     } finally { setRepairing(false) }
   }, [gid, repairing, selfPubkey, loadLists, loadSyncStatus, loadMembers])
 
@@ -2559,12 +2572,12 @@ export default function App ({ onStartedOver }) {
   useEffect(() => on('deeplink:invite', ({ url }) => {
     if (parseInvite(url)) { setViewPhoto(null); setInviteLink(url); return }
     call('shell:inviteDone', {}).catch(() => {})
-    setBanner('That does not look like an invite link.')
+    notify('Could not join', 'That does not look like an invite link.')
   }), [])
   const joinQuestion = inviteLink
     ? <JoinQuestion key={inviteLink} name={inviteName(parseInvite(inviteLink))}
         onAnswer={() => call('shell:inviteDone', {}).catch(() => {})} onClose={() => setInviteLink(null)}
-        onJoin={() => joinSpace(inviteLink).catch((e) => setBanner(problem('Could not open that invite', e)))} />
+        onJoin={() => joinSpace(inviteLink).catch((e) => fail('Could not join', e))} />
     : null
 
   // Android back button / gesture: tell the shell whether there is an in-app
@@ -2638,10 +2651,11 @@ export default function App ({ onStartedOver }) {
     return () => clearTimeout(t)
   }, [banner])
 
-  // The undo window: after 3s the delete stands. Also cleared when leaving the list.
+  // How long Undo is offered. Also cleared when leaving the list. src/photos.js keeps
+  // the photo of a deleted item for longer than this (UNDO_KEEP_MS).
   useEffect(() => {
     if (!pendingUndo) return
-    const t = setTimeout(() => setPendingUndo(null), 3000)
+    const t = setTimeout(() => setPendingUndo(null), 8000)
     return () => clearTimeout(t)
   }, [pendingUndo])
   useEffect(() => { setPendingUndo(null) }, [openListId])
@@ -2738,7 +2752,10 @@ export default function App ({ onStartedOver }) {
   const recategorizeItem = useCallback((itemId, aisle) => {
     if (!gid || !openListId) return
     if (isGroceryList) rememberOverride(items.find((i) => i.id === itemId)?.text, aisle) // learn corrections (grocery classifier only)
-    call('ai:setCategory', { groupId: gid, listId: openListId, itemId, category: aisle, by: 'user' }).then(() => loadItems(gid, openListId)).catch(() => {})
+    change(async () => {
+      await ask('ai:setCategory', { groupId: gid, listId: openListId, itemId, category: aisle, by: 'user' })
+      await loadItems(gid, openListId)
+    })
   }, [gid, openListId, loadItems, items, isGroceryList])
   const { dragProps, dragOver, lifted, didDrag } = useAisleDrag({
     items, aisleView, scrollRef: listScrollRef, builtins: groupBuiltins, sinkChecked,
@@ -2939,7 +2956,7 @@ export default function App ({ onStartedOver }) {
       setBanner('Saved ' + parts.join(', ') + (saved && saved.where ? ` to ${saved.where}` : ''))
       return true
     } catch (e) {
-      alert(problem('Could not save a copy', e))
+      fail('Could not save a copy', e)
     }
   }
   // Always NEW spaces, never a merge (see backup:import). So the worst case of a
@@ -2970,11 +2987,6 @@ export default function App ({ onStartedOver }) {
       // whether they had any, precisely because remindAt is dropped at export
       // time, so the file carries no trace of them. Saying it once to someone who
       // had none beats silently losing them for someone who did.
-      //
-      // BEFORE the phase change, deliberately. ConfirmHost is rendered in both the
-      // onboarding and the home trees, so flipping phase mid-prompt would unmount
-      // and remount it - dropping the pending resolve and hanging this await. Ask
-      // while the screen is still whatever it already was, then move.
       await askConfirm({
         title: 'Your lists are back',
         message: `${counts.spaces} space${counts.spaces === 1 ? '' : 's'} and ${counts.items} item${counts.items === 1 ? '' : 's'} restored. Reminders are not kept in a saved copy, so any you had set on individual items need setting again, and the daily reminder is worth checking in Settings. Repeating chores kept their schedule.`,
@@ -2986,7 +2998,7 @@ export default function App ({ onStartedOver }) {
       const first = spaces && spaces[0]
       if (first) { setActiveSpaceId(first.groupId); setOpenListId(null); setPhase('home'); setSheet(null) }
     } catch (e) {
-      alert(problem('Could not open that file', e))
+      fail('Could not open that file', e)
     }
   }
   function switchSpace (groupId) {
@@ -2995,7 +3007,7 @@ export default function App ({ onStartedOver }) {
   async function deleteSpace (targetId) {
     const id = targetId || activeSpaceId; if (!id) return
     setSheet(null); setDeleteTarget(null)
-    try { await call('space:delete', { groupId: id }) } catch (e) { alert(problem('Could not delete space', e)); return }
+    try { await call('space:delete', { groupId: id }) } catch (e) { fail('Could not delete the space', e); return }
     const sp = await loadSpaces()
     // Only move off if we deleted the space we were viewing.
     if (!sp.some((s) => s.groupId === activeSpaceId)) { setOpenListId(null); setActiveSpaceId(sp[0]?.groupId || null) }
@@ -3052,7 +3064,7 @@ export default function App ({ onStartedOver }) {
     })
     if (!ok) return
     let res
-    try { res = await call('member:remove', { groupId: gid, pubkey: m.pubkey }) } catch (e) { alert(problem('Could not remove', e)); return }
+    try { res = await call('member:remove', { groupId: gid, pubkey: m.pubkey }) } catch (e) { fail(`Could not remove ${name}`, e); return }
     await loadMembers(gid, selfPubkey)
     // Be honest when we could only HIDE them. Cutting a device off needs its writer
     // binding, which only exists if it has been online since the space armed itself.
@@ -3065,19 +3077,19 @@ export default function App ({ onStartedOver }) {
       // because it is the owner's, but cutting a member's device off is still the
       // founding phone's job (see setEvicted). Telling them to wait for updates here
       // would send them to fix something that is not broken.
-      setBanner(`${name} removed. To cut their device off, use the phone that created this space.`)
+      notify(`${name} removed`, 'To cut their device off, use the phone that created this space.')
     } else if (revoke?.armed && res && res.revoked === false) {
       // NAMES A MOMENT, NOT A FEATURE, now that the feature has no name. "Since this
       // space was set up" is not right either, because a space can arm later than it
       // was made - the moment everyone finishes updating. "Has not been online
       // recently" is the honest version and is what the user can act on: open the app
       // on that phone, then remove it again.
-      setBanner(`${name} removed. Their device could not be cut off - it has not been online recently enough. Open the app on that phone, then remove them again.`)
+      notify(`${name} removed`, 'Their device could not be cut off, because it has not been online recently enough. Open the app on that phone, then remove them again.')
     } else if (!revoke?.armed) {
       // The plain "X removed." that used to fire here was true and misleading at the
       // same time. It is the last thing the user sees, so it is where the limit has to
       // be repeated - a confirm dialog is read once and dismissed.
-      setBanner(`${name} removed, but can still change things until everyone updates.`)
+      notify(`${name} removed`, 'They can still change things here until everyone updates.')
     } else {
       setBanner(`${name} removed.`)
     }
@@ -3092,7 +3104,7 @@ export default function App ({ onStartedOver }) {
   // It is what the automatic path calls, it re-checks the gate itself, and the tests
   // drive it directly.
   async function restoreMember (m) {
-    try { await call('member:restore', { groupId: gid, pubkey: m.pubkey }) } catch (e) { alert(problem('Could not add back', e)); return }
+    try { await call('member:restore', { groupId: gid, pubkey: m.pubkey }) } catch (e) { fail(`Could not add ${m.displayName || 'them'} back`, e); return }
     await loadMembers(gid, selfPubkey)
     setBanner(`${m.displayName || 'Member'} added back.`)
   }
@@ -3107,14 +3119,14 @@ export default function App ({ onStartedOver }) {
     })
     if (!ok) return
     setSheet(null)
-    try { await call('space:leave', { groupId: space.groupId }) } catch (e) { alert(problem('Could not leave', e)); return }
+    try { await call('space:leave', { groupId: space.groupId }) } catch (e) { fail('Could not leave the space', e); return }
     const sp = await loadSpaces()
     if (!sp.some((s) => s.groupId === activeSpaceId)) { setOpenListId(null); setActiveSpaceId(sp[0]?.groupId || null) }
     if (sp.length === 0) setPhase(hasFinishedFirstRun() ? 'home' : 'onboarding')
     setBanner('You left the space.')
   }
   async function assignList (listId, assignee) {
-    await call('list:assign', { groupId: gid, listId, assignee })
+    await change(() => ask('list:assign', { groupId: gid, listId, assignee }))
     await loadLists(gid)
   }
   async function addItemText (text) {
@@ -3134,7 +3146,16 @@ export default function App ({ onStartedOver }) {
   // only for groceries, which also pick up a learned aisle for the text.
   async function addNow (t, pin, qty) {
     if (!t || !gid || !openListId) return
-    const { itemId } = await call('item:add', { groupId: gid, listId: openListId, text: t, ...(qty ? { qty } : {}) })
+    let itemId = null
+    try {
+      ({ itemId } = await ask('item:add', { groupId: gid, listId: openListId, text: t, ...(qty ? { qty } : {}) }))
+    } catch (e) {
+      // Back into the box, unless something new is being typed there.
+      const empty = activeListIdRef.current === openListId && !composer.current?.value.trim()
+      if (empty) { setDraft(t); setAddTo(pin || null) }
+      fail(`Could not add "${t.length > 60 ? t.slice(0, 60) + '…' : t}"`, e, empty ? 'It is back in the box.' : '')
+      return
+    }
     const ov = qty ? overrideFor(t) : null
     if (itemId && (pin || ov)) await fileInto(itemId, t, pin, ov)
     await loadItems(gid, openListId)
@@ -3148,7 +3169,7 @@ export default function App ({ onStartedOver }) {
     const cat = addCategory({ aisle, isGrocery: isGroceryList, override })
     if (!cat) return
     if (isGroceryList && aisle) rememberOverride(text, cat) // learn it, exactly as a drag does
-    await call('ai:setCategory', { groupId: gid, listId: openListId, itemId, category: cat, by: 'user' }).catch(() => {})
+    await change(() => ask('ai:setCategory', { groupId: gid, listId: openListId, itemId, category: cat, by: 'user' }))
   }
   const addItem = () => addItemText(draft)
 
@@ -3173,32 +3194,16 @@ export default function App ({ onStartedOver }) {
     // is mostly exceptions; here we only act on it.
     const clearing = shouldClear({ on: clearOnChecked, checked: nowChecked, listKind: openList?.kind, crew: !!crewOf(item) })
     setItems((cur) => clearing ? cur.filter(i => i.id !== item.id) : cur.map(i => i.id === item.id ? { ...i, checked: nowChecked } : i)) // optimistic
-    try {
-      await call('item:toggle', { groupId: gid, listId: openListId, itemId: item.id, checked: nowChecked })
-      // TOGGLE FIRST, THEN DELETE, rather than deleting outright. The check is what
-      // the rest of the space is told about: "Every completion" alerts and the
-      // list-creator's completed banner both hang off the toggle op, and skipping it
-      // would make a cleared item vanish from other phones with nobody notified.
-      if (clearing) {
-        // Restored UNCHECKED: you cleared the wrong item, so what you want back is
-        // something still to buy, not something already ticked off.
-        const snap = {
-          text: item.text, qty: item.qty, note: item.note, url: item.url, assignee: item.assignee, checked: false,
-          category: item.category || null, categoryBy: item.categoryBy || null,
-          remindAt: typeof item.remindAt === 'number' ? item.remindAt : null,
-          repeat: item.repeat || null, repeatEvery: item.repeatEvery || null, repeatDays: item.repeatDays || null,
-        }
-        await call('item:delete', { groupId: gid, listId: openListId, itemId: item.id })
-        await loadItems(gid, openListId)
-        setPendingUndo({ snap, listId: openListId })
-      } else {
-        await loadItems(gid, openListId)
-      }
-    } catch (e) {
-      await loadItems(gid, openListId)
-      setBanner(problem('Could not update that item', e))
-      return
-    }
+    const ticked = await attempt(`Could not ${nowChecked ? 'check off' : 'uncheck'} that item`, () => ask('item:toggle', { groupId: gid, listId: openListId, itemId: item.id, checked: nowChecked }))
+    // TOGGLE FIRST, THEN DELETE, rather than deleting outright. The check is what
+    // the rest of the space is told about: "Every completion" alerts and the
+    // list-creator's completed banner both hang off the toggle op, and skipping it
+    // would make a cleared item vanish from other phones with nobody notified.
+    //
+    // Undo brings it back UNCHECKED: you cleared the wrong item, so what you want back
+    // is something still to buy, not something already ticked off.
+    if (ticked && clearing) { if (!await deleteItems([item], { uncheck: true })) return } else await loadItems(gid, openListId)
+    if (!ticked) return
     // Checking this item just completed the list (every item now checked) ->
     // offer to delete it. `items` is the pre-toggle state, so this fires only on
     // the transition, when the LAST open item is checked. Skipped on chore lists:
@@ -3210,50 +3215,30 @@ export default function App ({ onStartedOver }) {
     // put the list away is the same one.
     if (allDonePrompt && nowChecked && openList?.kind !== 'chore' && items.length > 0 && items.every(i => i.id === item.id || i.checked)) setSheet('listComplete')
   }
-  // Swipe-delete: remove the item, then offer a 3s undo. Undo re-creates it with
-  // its fields (a new row, since the delete is a no-resurrection tombstone).
-  async function swipeDeleteItem (item) {
-    // The shared row of a chore given to several people deletes every copy. Undo
-    // could only bring back one plain item, so it asks first instead.
-    if (item.crewRows) {
-      const ok = await askConfirm({ title: `Delete "${item.text}"?`, message: `This removes it for all ${item.crewRows.length} people it is assigned to.`, confirmLabel: 'Delete', danger: true })
-      if (!ok) return
-      await call('item:delete', { groupId: gid, listId: openListId, itemId: item.id, all: true })
-      await loadItems(gid, openListId)
-      return
-    }
-    const snap = {
-      text: item.text, qty: item.qty, note: item.note, url: item.url, assignee: item.assignee, checked: !!item.checked,
-      category: item.category || null, categoryBy: item.categoryBy || null,
-      remindAt: typeof item.remindAt === 'number' ? item.remindAt : null,
-      repeat: item.repeat || null, repeatEvery: item.repeatEvery || null, repeatDays: item.repeatDays || null,
-    }
-    setItems((cur) => cur.filter(i => i.id !== item.id)) // optimistic
-    try {
-      await call('item:delete', { groupId: gid, listId: openListId, itemId: item.id })
-      await loadItems(gid, openListId)
-      setPendingUndo({ snap, listId: openListId })
-    } catch (e) {
-      await loadItems(gid, openListId)
-      setBanner(problem('Could not delete that item', e))
-    }
+  // The one way items are deleted: the swipe, the item panel, "Clear when checked" and
+  // "Delete checked items" all come here and offer the same Undo. The shared row of a
+  // chore given to several people deletes every copy, and Undo brings every copy back.
+  async function deleteItems (rows, { uncheck = false } = {}) {
+    const listId = openListId
+    const hidden = new Set(rows.flatMap((i) => i.crewRows ? i.crewRows.map((r) => r.id) : [i.id]))
+    setItems((cur) => cur.filter((i) => !hidden.has(i.id))) // optimistic
+    const ids = []
+    let count = 0
+    const ok = await attempt(rows.length === 1 ? 'Could not delete that item' : 'Could not delete all of them', async () => {
+      for (const it of rows) {
+        const res = await ask('item:delete', { groupId: gid, listId, itemId: it.id, ...(it.crewRows ? { all: true } : {}) })
+        ids.push(...res.itemIds); count++
+      }
+    })
+    if (count && activeListIdRef.current === listId) setPendingUndo({ ids, count, listId, uncheck })
+    await loadItems(gid, listId)
+    return ok
   }
   async function undoDelete () {
     const p = pendingUndo; if (!p) return
     setPendingUndo(null)
-    try {
-      const s = p.snap
-      const { itemId } = await call('item:add', { groupId: gid, listId: p.listId, text: s.text, qty: s.qty })
-      if (s.note || s.url) await call('item:edit', { groupId: gid, listId: p.listId, itemId, note: s.note || '', url: s.url || '' })
-      if (s.assignee) await call('item:assign', { groupId: gid, listId: p.listId, itemId, assignee: s.assignee })
-      if (s.repeat) await call('item:setRepeat', { groupId: gid, listId: p.listId, itemId, repeat: s.repeat, every: s.repeatEvery, days: s.repeatDays }).catch(() => {})
-      if (typeof s.remindAt === 'number') await call('item:setReminder', { groupId: gid, listId: p.listId, itemId, remindAt: s.remindAt }).catch(() => {})
-      if (s.category) await call('ai:setCategory', { groupId: gid, listId: p.listId, itemId, category: s.category, by: s.categoryBy || 'user' }).catch(() => {})
-      if (s.checked) await call('item:toggle', { groupId: gid, listId: p.listId, itemId, checked: true })
-      await loadItems(gid, openListId)
-    } catch (e) {
-      setBanner(problem('Could not restore that item', e))
-    }
+    if (!await attempt('Could not bring that back', () => ask('item:restore', { groupId: gid, listId: p.listId, itemIds: p.ids, uncheck: p.uncheck }))) setPendingUndo(p)
+    await loadItems(gid, p.listId)
   }
   // Adding a list is two steps: submit the name (+ or Enter) opens the category
   // prompt; picking a category finalizes creation. The typed name stays in the
@@ -3267,8 +3252,9 @@ export default function App ({ onStartedOver }) {
   async function createListWithKind (kind) {
     const name = listDraft.trim()
     if (!name || !gid) { setSheet(null); return }
-    await call('list:create', { groupId: gid, name, kind })
-    setListDraft(''); setSheet(null)
+    setSheet(null)
+    if (!await attempt('Could not create the list', () => ask('list:create', { groupId: gid, name, kind }))) return // the name stays in the box
+    setListDraft('')
     await loadLists(gid)               // new list appears in the overview; do not auto-open
   }
   // Saved list templates. Device-local by design (see
@@ -3282,35 +3268,37 @@ export default function App ({ onStartedOver }) {
   async function saveOpenListAsTemplate () {
     if (!gid || !openListId) return
     try {
-      await call('template:save', { groupId: gid, listId: openListId })
+      await ask('template:save', { groupId: gid, listId: openListId })
       await loadTemplates()
       setSheet('templates')   // the saved template is now in the list: that IS the confirmation
     } catch (e) {
       setSheet(null)
-      alert(String(e?.message || e).includes('empty') ? 'Add an item first - there is nothing to save yet.' : 'Could not save that as a template.')
+      if (String(e?.message || e).includes('empty')) notify('Nothing to save yet', 'Add an item first.')
+      else fail('Could not save that as a template', e)
     }
   }
   async function useTemplate (t) {
     if (!gid || !t) return
     setSheet(null)
-    await call('template:apply', { groupId: gid, id: t.id })
+    await attempt('Could not create the list', () => ask('template:apply', { groupId: gid, id: t.id }))
     await loadLists(gid)      // the new list appears in the overview; do not auto-open
   }
   async function deleteTemplate (t) {
     if (!t) return
     const ok = await askConfirm({ title: 'Forget this template?', message: `"${t.name}" is only on this phone, so this does not affect anyone else in the space.`, confirmLabel: 'Forget', danger: true })
     if (!ok) return
-    await call('template:delete', { id: t.id })
+    await attempt('Could not forget that template', () => ask('template:delete', { id: t.id }))
     await loadTemplates()
   }
   async function setListKind (listId, kind) {
     if (!gid || !listId) return
-    await call('list:setKind', { groupId: gid, listId, kind })
-    await loadLists(gid); setSheet(null)
+    setSheet(null)
+    await change(() => ask('list:setKind', { groupId: gid, listId, kind }))
+    await loadLists(gid)
   }
   async function setListColor (listId, color) {
     if (!gid || !listId) return
-    await call('list:setColor', { groupId: gid, listId, color })
+    await change(() => ask('list:setColor', { groupId: gid, listId, color }))
     await loadLists(gid)
   }
   // Puts a share where the sheet said: a new note, the end of a note, or a new item
@@ -3361,37 +3349,40 @@ export default function App ({ onStartedOver }) {
       if (groupId === gid) await loadLists(gid)
       setNavRequest({ groupId, listId })
     } catch (e) {
-      setBanner(problem('Could not save what was shared', e))
+      setShared(s) // the sheet comes back with it
+      fail('Could not save what was shared', e)
     }
   }
   async function setListLabels (listId, labels) {
     if (!gid || !listId) return
-    await call('list:setLabels', { groupId: gid, listId, labels })
+    await change(() => ask('list:setLabels', { groupId: gid, listId, labels }))
     await loadLists(gid)
   }
   async function toggleListPin (list) {
     if (!gid || !list) return
     haptic('light')
-    await call('list:setPinned', { groupId: gid, listId: list.id, pinned: !isPinned(list) })
+    await change(() => ask('list:setPinned', { groupId: gid, listId: list.id, pinned: !isPinned(list) }))
     await loadLists(gid)
   }
   async function setNotifyMode (listId, mode) {
     if (!gid || !listId) return
-    await call('list:setNotifyOnComplete', { groupId: gid, listId, mode })
-    await loadLists(gid); setSheet(null)
+    setSheet(null)
+    await change(() => ask('list:setNotifyOnComplete', { groupId: gid, listId, mode }))
+    await loadLists(gid)
   }
   async function renameList (name) {
     const n = (name || '').trim(); if (!n || !openListId) return
-    await call('list:rename', { groupId: gid, listId: openListId, name: n })
+    if (!await attempt('Could not rename that', () => ask('list:rename', { groupId: gid, listId: openListId, name: n }))) return
     await loadLists(gid); setSheet(null)
   }
   async function deleteOpenList () {
     if (!openListId) return
-    await call('list:delete', { groupId: gid, listId: openListId })
-    setOpenListId(null); setSheet(null); await loadLists(gid)
+    setSheet(null)
+    if (!await attempt(openList?.kind === 'note' ? 'Could not delete that note' : 'Could not delete that list', () => ask('list:delete', { groupId: gid, listId: openListId }))) return
+    setOpenListId(null); await loadLists(gid)
   }
   // Deleting from the options sheet asks first. An item delete is forgiving (it
-  // leaves an Undo toast), but a list delete is not: it writes a shared tombstone,
+  // leaves an Undo bar), but a list delete is not: it writes a shared tombstone,
   // so it is gone for everyone in the space, no-resurrection means it cannot come
   // back, and there is no undo. A note raises the stakes again, since one holds
   // typed prose rather than a few retypeable checkboxes.
@@ -3424,17 +3415,15 @@ export default function App ({ onStartedOver }) {
     setSheet(null)
     if (!checked.length) return
     setItems((cur) => cur.map((i) => ({ ...i, checked: false }))) // optimistic
-    try {
-      for (const it of checked) await call('item:toggle', { groupId: gid, listId: openListId, itemId: it.id, checked: false })
-    } catch (e) {
-      setBanner(problem('Could not reset that list', e))
-    }
+    await attempt('Could not uncheck everything', async () => {
+      for (const it of checked) await ask('item:toggle', { groupId: gid, listId: openListId, itemId: it.id, checked: false })
+    })
     await loadItems(gid, openListId)
   }
   // Delete every checked item at once (asked for 2026-10-19). Checked items stay
   // on the list by default because a tick tells the household it is done, so this
-  // is the "tidy up afterwards" step. Deletes are shared and cannot be undone, so
-  // it asks first. Not offered on chore lists, which reuse their items each round.
+  // is the "tidy up afterwards" step. It takes several items from everyone at once, so
+  // it asks first, and there is Undo afterwards. Not offered on chore lists, which reuse their items each round.
   // `confirmed` skips the ask when the caller was already a confirmation (the
   // "All done" sheet).
   async function deleteCheckedItems ({ confirmed = false } = {}) {
@@ -3445,19 +3434,12 @@ export default function App ({ onStartedOver }) {
     const n = checked.length
     const ok = confirmed || await askConfirm({
       title: `Delete ${n} checked item${n === 1 ? '' : 's'}?`,
-      message: 'This removes them for everyone in the space. This cannot be undone.',
+      message: `This removes ${n === 1 ? 'it' : 'them'} for everyone in the space.`,
       confirmLabel: 'Delete',
       danger: true,
     })
     if (!ok) return
-    const ids = new Set(checked.flatMap((i) => i.crewRows ? i.crewRows.map((r) => r.id) : [i.id]))
-    setItems((cur) => cur.filter((i) => !ids.has(i.id))) // optimistic
-    try {
-      for (const it of checked) await call('item:delete', { groupId: gid, listId: openListId, itemId: it.id, ...(it.crewRows ? { all: true } : {}) })
-    } catch (e) {
-      setBanner(problem('Could not delete checked items', e))
-    }
-    await loadItems(gid, openListId)
+    await deleteItems(checked)
   }
   async function applyTheme (mode) { setTheme(mode); setThemeMode(mode) }
 
@@ -3511,7 +3493,6 @@ export default function App ({ onStartedOver }) {
           }}
             onLink={deviceLinkOn ? () => setSheet('link') : null} />
           <LinkDeviceSheet open={sheet === 'link'} onClose={() => setSheet(null)} onLink={linkThisDevice} />
-          <ConfirmHost />
         </>
       )
     }
@@ -3530,9 +3511,6 @@ export default function App ({ onStartedOver }) {
         <StartSheet open={sheet === 'start'} onClose={() => setSheet(null)} onCreate={createSpace} />
         <JoinSheet open={sheet === 'join'} onClose={() => setSheet(null)} onJoin={joinSpace} />
         <LinkDeviceSheet open={sheet === 'link'} onClose={() => setSheet(null)} onLink={linkThisDevice} />
-        {/* Restoring can start from here (and from the tour), and its notice goes
-            through askConfirm - which is a no-op unless a ConfirmHost is mounted. */}
-        <ConfirmHost />
         {joinQuestion}
       </>
     )
@@ -3563,7 +3541,7 @@ export default function App ({ onStartedOver }) {
               ? <div style={{ textAlign: 'center', color: c.text.muted, fontSize: 15, padding: `${sp.xxxl}px ${sp.xl}px` }}>Nothing here yet. Add the first thing below.</div>
               : (() => {
                 const renderRow = (it, handleProps, dragging) => (
-                  <SwipeRow key={it.id} onDelete={() => swipeDeleteItem(it)} disabled={dragging}>
+                  <SwipeRow key={it.id} onDelete={() => deleteItems([it])} disabled={dragging}>
                     <ItemRow item={it} groupId={gid} members={members} onToggle={toggleItem} onOpen={(item) => setSheet({ type: 'item', item })} onPhoto={(item) => setViewPhoto(item)} dragHandle={handleProps} />
                   </SwipeRow>
                 )
@@ -3573,10 +3551,10 @@ export default function App ({ onStartedOver }) {
                   : <FlatItems items={items} renderRow={renderRow} sinkChecked={sinkChecked} collapsed={collapsedSet} onToggle={toggleAisle} flashId={flashId} />
               })()}
           </div>
-          {pendingUndo ? <UndoToast onUndo={undoDelete} /> : null}
+          {pendingUndo ? <UndoToast count={pendingUndo.count} onUndo={undoDelete} /> : null}
           {/* Stacking scale: section headers 1 < lifted drag rows 50 < composer 60
-              < overlays 100+ (sheets/fullscreen 100, tour 105, modal 110, scanner
-              120, toasts/banners 130). The composer must beat headers + lifted rows
+              < Undo bar 90 < overlays 100+ (sheets/fullscreen 100, tour 105, modal
+              110, scanner 120, banner 130, pop-up 300). The composer must beat headers + lifted rows
               but stay under every overlay, so overlays live in the 100+ band. */}
           <div style={{ position: 'sticky', bottom: 0, zIndex: 60, background: c.surface.base }}>
             <ComposerBar inputRef={composer} value={draft} onChange={setDraft} onSubmit={addItem} placeholder={addTo ? `Add to ${addTo === aisles.FALLBACK ? fallbackLabel : addTo}` : 'Add an item'} disabled={!!syncTrouble(syncStatus)}
@@ -3693,16 +3671,15 @@ export default function App ({ onStartedOver }) {
       <CategorySheet open={sheet === 'newListCategory'} title={`Category for "${listDraft.trim()}"`} current='list' onClose={() => setSheet(null)} onSave={createListWithKind} />
       <MembersSheet open={sheet === 'members'} onClose={() => setSheet(null)} members={members} selfPubkey={selfPubkey} spaceName={activeSpace?.name} isOwner={!!activeSpace?.owner} onRemove={removeMember} removed={removedMembers} onRestore={restoreMember} revoke={revoke}
         crews={crews.crews} canEditCrews={crews.canEdit}
-        onSaveCrew={async (g) => { await call('crew:save', { groupId: gid, crewId: g.id, name: g.name, members: g.members }); await loadMembers(gid, selfPubkey) }}
-        onDeleteCrew={async (g) => { await call('crew:delete', { groupId: gid, crewId: g.id }); await loadMembers(gid, selfPubkey) }} />
+        onSaveCrew={async (g) => await change(() => ask('crew:save', { groupId: gid, crewId: g.id, name: g.name, members: g.members })) && (await loadMembers(gid, selfPubkey), true)}
+        onDeleteCrew={async (g) => await change(() => ask('crew:delete', { groupId: gid, crewId: g.id })) && (await loadMembers(gid, selfPubkey), true)} />
       <DeleteSpaceSheet open={sheet === 'deleteSpace'} onClose={() => { setSheet(null); setDeleteTarget(null) }} spaceName={deleteTarget?.name} onConfirm={() => deleteSpace(deleteTarget?.groupId)} />
       <LightningWalletModal open={sheet === 'wallet'} detected={lnDetected} onClose={() => setSheet(null)} />
       {/* Not over anything else that is open: it waits. */}
-      {clockNote ? <SeederModal title={clockNote.title} text={clockNote.text} onClose={() => setClockNote(null)} closeLabel='OK' /> : null}
+      {clockNote ? <PopUp title={clockNote.title} text={clockNote.text} onClose={() => setClockNote(null)} closeLabel='OK' /> : null}
       {newNotes && phase === 'home' && !showTour && !sheet && !view && !openListId && !viewPhoto && !listPicker && <WhatsNewModal sections={newNotes} onClose={() => setNewNotes(null)} />}
       <DonationReminderModal open={donateReminder && !newNotes} onDismiss={() => setDonateReminder(false)} onDonate={() => { setDonateReminder(false); goTab('about') }} />
       <GuidedTour open={showTour} onDone={dismissTour} />
-      <ConfirmHost />
       {joinQuestion}
       {/* The live row, not the snapshot taken on tap, so a photo a housemate
           replaces while it is open changes here too. */}
@@ -3712,38 +3689,39 @@ export default function App ({ onStartedOver }) {
         onPhotoChanged={() => loadItems(gid, openListId)} kind={openList?.kind} noun={groupNoun} builtins={groupBuiltins} members={members} selfPubkey={selfPubkey} onClose={() => setSheet(null)}
         mates={sheet?.type === 'item' && crewOf(sheet.item) ? rawItems.filter((r) => !r.deleted && crewOf(r) === crewOf(sheet.item)) : []}
         crews={crews.crews}
-        onToggleCopy={async (row) => { await call('item:toggle', { groupId: gid, listId: openListId, itemId: row.id, checked: !row.checked }); await loadItems(gid, openListId) }}
+        onToggleCopy={async (row) => { await change(() => ask('item:toggle', { groupId: gid, listId: openListId, itemId: row.id, checked: !row.checked })); await loadItems(gid, openListId) }}
         customAisles={isGroceryList
           ? [...new Set([...items.map((i) => i.category).filter((cat) => cat && !aisles.AISLES.includes(cat)), ...loadCustomAisles(gid)])]
           : [...new Set(items.map((i) => i.category).filter(Boolean))]}
         onSave={async (patch) => {
-          await call('item:edit', { groupId: gid, listId: openListId, itemId: sheet.item.id, text: patch.text, qty: patch.qty, note: patch.note, url: patch.url })
-          // Repeat first: item:setReminder accepts a past time only on an item that
-          // already repeats, so turning both on in one save needs this order.
-          if (patch.repeatChanged) {
-            await call('item:setRepeat', { groupId: gid, listId: openListId, itemId: sheet.item.id, repeat: patch.repeat || null, every: patch.every, days: patch.days }).catch(() => {})
-          }
-          // Only write when it actually changed: item:setReminder rejects a past
-          // time, and re-sending an untouched old reminder would fail the save for
-          // no reason. Non-fatal either way - a rejected reminder must not lose
-          // the text and assignee edits that already landed above.
-          const prevRemind = typeof sheet.item.remindAt === 'number' ? sheet.item.remindAt : null
-          if ((patch.remindAt ?? null) !== prevRemind) {
-            try { await call('item:setReminder', { groupId: gid, listId: openListId, itemId: sheet.item.id, remindAt: patch.remindAt ?? null }) }
-            catch (e) { alert(problem('Could not set that reminder', e)) }
-          }
-          if (patch.catTouched) {
-            const cat = patch.category || ''
-            await call('ai:setCategory', { groupId: gid, listId: openListId, itemId: sheet.item.id, category: cat, by: 'user' }).catch(() => {})
-            if (cat && isGroceryList) { if (!aisles.AISLES.includes(cat)) rememberCustomAisle(gid, cat); rememberOverride(patch.text || sheet.item.text, cat) }
-          }
-          // Run item:assignMany LAST so newly created crew copies inherit the
-          // updated repeat, reminder and category, and tombstoning the old row
-          // cannot break those calls with 'item not found'.
-          if (patch.assigneesChanged) await call('item:assignMany', { groupId: gid, listId: openListId, itemId: sheet.item.id, assignees: patch.assignees })
-          await loadItems(gid, openListId); setSheet(null)
+          const at = { groupId: gid, listId: openListId, itemId: sheet.item.id }
+          let reminderSet = true
+          const saved = await change(async () => {
+            await ask('item:edit', { ...at, text: patch.text, qty: patch.qty, note: patch.note, url: patch.url })
+            // Repeat first: item:setReminder accepts a past time only on an item that
+            // already repeats, so turning both on in one save needs this order.
+            if (patch.repeatChanged) await ask('item:setRepeat', { ...at, repeat: patch.repeat || null, every: patch.every, days: patch.days })
+            // Only write when it actually changed: item:setReminder rejects a past
+            // time, and re-sending an untouched old reminder would fail the save for
+            // no reason. A rejected reminder does not stop the rest of the save.
+            const prevRemind = typeof sheet.item.remindAt === 'number' ? sheet.item.remindAt : null
+            if ((patch.remindAt ?? null) !== prevRemind) {
+              reminderSet = await attempt('Could not set that reminder', () => ask('item:setReminder', { ...at, remindAt: patch.remindAt ?? null }))
+            }
+            if (patch.catTouched) {
+              const cat = patch.category || ''
+              await ask('ai:setCategory', { ...at, category: cat, by: 'user' })
+              if (cat && isGroceryList) { if (!aisles.AISLES.includes(cat)) rememberCustomAisle(gid, cat); rememberOverride(patch.text || sheet.item.text, cat) }
+            }
+            // Run item:assignMany LAST so newly created crew copies inherit the
+            // updated repeat, reminder and category, and tombstoning the old row
+            // cannot break those calls with 'item not found'.
+            if (patch.assigneesChanged) await ask('item:assignMany', { ...at, assignees: patch.assignees })
+          })
+          await loadItems(gid, openListId)
+          if (saved && reminderSet) setSheet(null) // else the panel stays, with what was typed
         }}
-        onDelete={async () => { await call('item:delete', { groupId: gid, listId: openListId, itemId: sheet.item.id, ...(sheet.item.crewRows ? { all: true } : {}) }); await loadItems(gid, openListId); setSheet(null) }}
+        onDelete={() => { setSheet(null); deleteItems([sheet.item]) }}
       />
       <QtySheet open={!!sheet && sheet.type === 'qty'}
         onCommit={async (qty) => { const t = sheet?.text; const pin = sheet?.aisle; setSheet(null); await addNow(t, pin, qty) }}
@@ -3763,8 +3741,8 @@ function StartSheet ({ open, onClose, onCreate }) {
   const create = async () => {
     if (busy) return
     setBusy(true)
-    try { await onCreate(name.trim() || 'My space') }
-    finally { setBusy(false) }
+    await attempt('Could not create the space', () => onCreate(name.trim() || 'My space'))
+    setBusy(false)
   }
   return (
     <BottomSheet open={open} onClose={onClose} title='Name your space'>
@@ -3846,7 +3824,7 @@ function DeviceRow ({ device, isSelf, onRename, onRemove }) {
     const v = name.trim()
     if (!v || v === deviceLabel(device, '')) return cancel()
     setBusy(true)
-    try { await onRename(v) } catch (e) { alert(problem('Could not rename this phone', e)) }
+    try { await onRename(v) } catch (e) { fail('Could not rename this phone', e) }
     setBusy(false); setEditing(false)
   }
 
@@ -3895,7 +3873,7 @@ function JoinSheet ({ open, onClose, onJoin }) {
   const join = async (value) => {
     const v = (value ?? code).trim(); if (!v) return
     setBusy(true)
-    try { await onJoin(v) } catch (e) { setBusy(false); alert(problem('Could not join', e)) }
+    try { await onJoin(v) } catch (e) { setBusy(false); fail('Could not join', e) }
   }
   return (
     <>
@@ -4061,7 +4039,7 @@ function LinkDeviceSheet ({ open, onClose, onLink }) {
           <Button variant='secondary' onClick={() => setScanning(true)}>Scan QR code</Button>
         </div>
       </BottomSheet>
-      <ScannerView open={scanning} onClose={() => setScanning(false)} onDecode={(txt) => { setScanning(false); link(txt) }} />
+      <ScannerView open={scanning} onClose={() => setScanning(false)} onDecode={(txt) => { setScanning(false); link(txt) }} what='pairing' />
     </>
   )
 }
@@ -4542,7 +4520,7 @@ function NotePhotos ({ groupId, list, onView, onChanged }) {
     // tap if the prompt used up the gesture.
     let res = { camera: true }
     try { res = await call('shell:osScreen', { camera: true }) } catch {}
-    if (res && res.camera === false) { alert('PearList needs permission to use the camera. You can allow it in your phone\'s settings, or choose a photo you already have.'); return }
+    if (res && res.camera === false) { cameraBlocked(PICK_INSTEAD); return }
     if (res && res.prompted) { setHint('Camera allowed. Tap Take photo again.'); return }
     setHint(null); setMenu(null)
     camRef.current?.click()
@@ -4558,7 +4536,7 @@ function NotePhotos ({ groupId, list, onView, onChanged }) {
       cachePhotoUrl(res.photo.hash, 'full', prepared.photo)
       cachePhotoUrl(res.photo.hash, 'thumb', prepared.thumb)
       onChanged?.()
-    } catch (err) { alert(problem('Could not add that photo', err)) }
+    } catch (err) { fail('Could not add that photo', err) }
     setBusy(false)
   }
   async function remove (p) {
@@ -4567,7 +4545,7 @@ function NotePhotos ({ groupId, list, onView, onChanged }) {
     if (!ok) return
     setBusy(true)
     try { await call('note:removePhoto', { groupId, listId: list.id, hash: p.hash }); onChanged?.() }
-    catch (err) { alert(problem('Could not remove the photo', err)) }
+    catch (err) { fail('Could not remove the photo', err) }
     setBusy(false)
   }
 
@@ -5062,8 +5040,8 @@ function MembersSheet ({ open, onClose, members, selfPubkey, spaceName, isOwner,
       ) : null}
     </BottomSheet>
     <GroupEditSheet group={editing} members={members} selfPubkey={selfPubkey} onClose={() => setEditing(null)}
-      onSave={async (g) => { await onSaveCrew?.(g); setEditing(null) }}
-      onDelete={async (g) => { await onDeleteCrew?.(g); setEditing(null) }} />
+      onSave={async (g) => { if (await onSaveCrew(g)) setEditing(null) }}
+      onDelete={async (g) => { if (await onDeleteCrew(g)) setEditing(null) }} />
     </>
   )
 }
@@ -5162,24 +5140,43 @@ function Setting ({ title, about, aboutLink, control, extra, first, alignTop, on
   )
 }
 
-// The seeder section's modal: a question with two buttons, a spinner while
-// something runs, or a result with one button. The same design as PearCircle's.
-function SeederModal ({ title, text, extra = null, busy = false, confirmLabel, danger = false, onConfirm, onClose, closeLabel = 'Cancel' }) {
-  useBackLayer(!busy && !!onClose, onClose)
+// The one centered pop-up of the app: a question with two buttons, a spinner while
+// something runs, or a message with one button. Esc, Back and a tap beside it do the
+// same as the Cancel or OK button. The keyboard focus stays inside until it closes.
+function PopUp ({ title, text, extra = null, busy = false, confirmLabel, danger = false, onConfirm, onClose, closeLabel = 'Cancel' }) {
+  const close = busy ? null : onClose
+  useBackLayer(!!close, close)
+  const card = useRef(null)
+  useEffect(() => {
+    const before = document.activeElement
+    card.current?.focus({ preventScroll: true })
+    return () => { if (before?.isConnected) before.focus?.({ preventScroll: true }) }
+  }, [])
+  const onKeyDown = (e) => {
+    if (e.key === 'Escape' && close) { e.stopPropagation(); close() }
+    if (e.key !== 'Tab') return
+    const buttons = [...card.current.querySelectorAll('button')]
+    const at = buttons.indexOf(document.activeElement)
+    e.preventDefault()
+    buttons[(at + (e.shiftKey ? buttons.length - 1 : 1)) % buttons.length]?.focus()
+  }
+  // The narrow padding lets "Open Settings" fit on a small phone.
+  const button = { minHeight: 48, padding: '12px 8px' }
   return (
-    <div data-testid='seeder-modal' style={{ position: 'fixed', inset: 0, zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.6)', padding: sp.lg }}>
-      <div style={{ background: c.surface.elevated, borderRadius: r.lg, padding: sp.lg, maxWidth: 400, width: '100%', border: `1px solid ${c.divider}`, textAlign: 'center' }}>
+    <div data-testid='pop-up' onClick={(e) => { if (e.target === e.currentTarget) close?.() }} style={{ position: 'fixed', inset: 0, zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.6)', padding: sp.lg }}>
+      <div ref={card} tabIndex={-1} role='alertdialog' aria-modal='true' aria-label={title} aria-describedby='pop-up-text' onKeyDown={onKeyDown}
+        style={{ background: c.surface.elevated, borderRadius: r.lg, padding: sp.lg, maxWidth: 400, width: '100%', maxHeight: '85dvh', overflowY: 'auto', border: `1px solid ${c.divider}`, textAlign: 'center', outline: 'none' }}>
         {busy && (
-          <span data-testid='seeder-modal-spinner' style={{ width: 28, height: 28, borderRadius: '50%', display: 'inline-block', marginBottom: sp.md,
+          <span data-testid='pop-up-spinner' style={{ width: 28, height: 28, borderRadius: '50%', display: 'inline-block', marginBottom: sp.md,
             border: `3px solid ${c.divider}`, borderTopColor: c.primary, animation: 'pearlist-spin 0.8s linear infinite' }} />
         )}
-        <div style={{ color: c.text.primary, fontSize: 18, fontWeight: 400, marginBottom: text ? sp.sm : 0 }}>{title}</div>
-        {text && <div style={{ color: c.text.secondary, fontSize: 14, fontWeight: 300, lineHeight: 1.5 }}>{text}</div>}
+        <div style={{ color: c.text.primary, fontSize: 18, fontWeight: 400, marginBottom: text ? sp.sm : 0, overflowWrap: 'anywhere' }}>{title}</div>
+        {text && <div id='pop-up-text' style={{ color: c.text.secondary, fontSize: 14, fontWeight: 300, lineHeight: 1.5, overflowWrap: 'anywhere' }}>{text}</div>}
         {extra && <div style={{ marginTop: sp.md }}>{extra}</div>}
         {!busy && (onConfirm || onClose) && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: sp.sm, marginTop: sp.lg }}>
-            {onConfirm && <Button variant={danger ? 'danger' : 'primary'} onClick={onConfirm}>{confirmLabel}</Button>}
-            {onClose && <Button variant='secondary' onClick={onClose}>{closeLabel}</Button>}
+          <div style={{ display: 'grid', gridAutoFlow: 'column', gridAutoColumns: 'minmax(0, 1fr)', gap: sp.sm, marginTop: sp.lg }}>
+            {onClose && <Button variant={onConfirm ? 'secondary' : 'primary'} style={button} onClick={onClose}>{closeLabel}</Button>}
+            {onConfirm && <Button variant={danger ? 'danger' : 'primary'} style={button} onClick={onConfirm}>{confirmLabel}</Button>}
           </div>
         )}
       </div>
@@ -5219,9 +5216,9 @@ export function LinkConfirm () {
     else if (!res?.ok) setInfo({ title: 'Could not link', text: 'The other phone is no longer waiting. Try again.' })
   }
   const digits = (n) => <div data-testid='link-number' style={{ color: c.text.primary, fontSize: 34, fontWeight: 600, letterSpacing: 2, fontVariantNumeric: 'tabular-nums' }}>{n.slice(0, 3)} {n.slice(3)}</div>
-  if (ask) return <SeederModal title='Link this phone?' text={`${ask.name || 'Another phone'} wants to join your PearList. Only tap Link if it shows the same number:`} extra={digits(ask.number)} confirmLabel='Link' onConfirm={() => answer(true)} onClose={() => answer(false)} />
-  if (number) return <SeederModal title='Almost done' text='Check that your other phone shows the same number, then tap Link there.' extra={digits(number)} onClose={() => { setNumber(null); call('device:cancelPairing').catch(() => {}) }} />
-  if (info) return <SeederModal {...info} onClose={() => setInfo(null)} closeLabel='OK' />
+  if (ask) return <PopUp title='Link this phone?' text={`${ask.name || 'Another phone'} wants to join your PearList. Only tap Link if it shows the same number:`} extra={digits(ask.number)} confirmLabel='Link' onConfirm={() => answer(true)} onClose={() => answer(false)} />
+  if (number) return <PopUp title='Almost done' text='Check that your other phone shows the same number, then tap Link there.' extra={digits(number)} onClose={() => { setNumber(null); call('device:cancelPairing').catch(() => {}) }} />
+  if (info) return <PopUp {...info} onClose={() => setInfo(null)} closeLabel='OK' />
   return null
 }
 
@@ -5235,7 +5232,7 @@ function SeederBackup ({ onAbout, about }) {
   const [scanning, setScanning] = useState(false)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
-  const [modal, setModal] = useState(null) // SeederModal props, or null
+  const [modal, setModal] = useState(null) // PopUp props, or null
   const load = useCallback(async () => { setList(await call('seeder:list', {}).catch(() => [])) }, [])
   useEffect(() => { load() }, [load])
   const close = () => setModal(null)
@@ -5325,8 +5322,8 @@ function SeederBackup ({ onAbout, about }) {
               )}
             </span>
           ))}
-          <ScannerView open={scanning} onClose={() => setScanning(false)} onDecode={(txt) => { setScanning(false); pair(txt) }} />
-          {modal && createPortal(<SeederModal {...modal} />, document.body)}
+          <ScannerView open={scanning} onClose={() => setScanning(false)} onDecode={(txt) => { setScanning(false); pair(txt) }} what='seeder' />
+          {modal && createPortal(<PopUp {...modal} />, document.body)}
         </span>
       }
       control={null} />
@@ -5372,7 +5369,7 @@ function ProfileView ({ profile, theme, onTheme, autoCollapse, onAutoCollapse, s
     try {
       const { url } = await call('device:startPairing', {})
       setPairUrl(url)
-    } catch (e) { alert(problem('Could not start pairing', e)) }
+    } catch (e) { fail('Could not start pairing', e) }
   }
   // The link itself is handled at the app level (onLinkDevice), because
   // onboarding needs the same path and only the app knows where to land the user
@@ -5405,9 +5402,9 @@ function ProfileView ({ profile, theme, onTheme, autoCollapse, onAutoCollapse, s
     catch (e) { err = e }
     await loadDevices()
     if (err || (res && !res.ok)) {
-      alert(res?.writable === false
+      notify('Could not rename this phone', res?.writable === false
         ? 'This phone was removed from your account on another phone, so it can no longer change it. Link it again to use it as yours.'
-        : 'Could not save that name. Try again in a moment.')
+        : 'Try again in a moment.')
     }
   }
 
@@ -5433,7 +5430,7 @@ function ProfileView ({ profile, theme, onTheme, autoCollapse, onAutoCollapse, s
     })
     if (!ok) return
     let res
-    try { res = await call('device:remove', { writerKey: d.writerKey }) } catch (e) { await notify('Could not remove that phone', problem('Could not remove that phone', e)); return }
+    try { res = await call('device:remove', { writerKey: d.writerKey }) } catch (e) { await fail('Could not remove that phone', e); return }
     await loadDevices()
     // AND RE-READ THE SPACES, because removal can change who OWNS one: if the phone
     // being removed owned a space, this device takes it over first (see
@@ -5504,7 +5501,7 @@ function ProfileView ({ profile, theme, onTheme, autoCollapse, onAutoCollapse, s
     try {
       const r = await call('shell:notifications:set', { enabled: v })
       setNotif(!!r?.enabled)
-      if (v && r?.permissionDenied) alert('Turn on notifications for PearList in your device Settings to receive alerts.')
+      if (v && r?.permissionDenied) notificationsBlocked()
     } catch { setNotif(false) }
   }
   async function toggleBgSync (v) {
@@ -5522,7 +5519,7 @@ function ProfileView ({ profile, theme, onTheme, autoCollapse, onAutoCollapse, s
       const r = await call('shell:reminder:set', next)
       if (r) setReminder({ enabled: !!r.enabled, hour: r.hour ?? next.hour, minute: r.minute ?? next.minute })
       if (next.enabled && r && r.notificationsEnabled === false) {
-        alert('Turn on notifications for PearList in your device Settings to get the daily reminder.')
+        notificationsBlocked()
       }
     } catch { setReminder((p) => ({ ...p, enabled: false })) }
   }
@@ -5587,7 +5584,7 @@ function ProfileView ({ profile, theme, onTheme, autoCollapse, onAutoCollapse, s
   async function commitAvatar (value) {
     setBusy(true)
     try { await call('profile:set', { displayName: profile?.displayName || name.trim() || 'Me', avatar: value }); onSaved?.() }
-    catch (e) { alert(problem('Could not save photo', e)) } finally { setBusy(false) }
+    catch (e) { fail('Could not save your photo', e) } finally { setBusy(false) }
   }
   async function onPickFile (e) {
     const file = e.target.files?.[0]; e.target.value = ''
@@ -5599,18 +5596,18 @@ function ProfileView ({ profile, theme, onTheme, autoCollapse, onAutoCollapse, s
     try {
       const animated = await animatedAvatar(file)
       if (animated) {
-        if (animated.size > AVATAR_MAX_BYTES) { alert(`That ${file.type === 'image/gif' ? 'GIF' : 'image'} is too large. Keep it under ${Math.round(AVATAR_MAX_BYTES / 1024 / 1024)} MB to keep the animation.`); return }
+        if (animated.size > AVATAR_MAX_BYTES) { notify(`That ${file.type === 'image/gif' ? 'GIF' : 'picture'} is too large`, `Keep it under ${Math.round(AVATAR_MAX_BYTES / 1024 / 1024)} MB to keep the animation.`); return }
         await commitAvatar(await readFileDataUrl(animated))
       } else {
         await commitAvatar(await compressToAvatar(await readFileDataUrl(file)))
       }
-    } catch { alert('Could not read that image.') }
+    } catch { notify('Could not read that picture', 'Try another one.') }
   }
   async function saveName () {
     const trimmed = name.trim(); if (!trimmed) return
     setBusy(true)
     try { await call('profile:set', { displayName: trimmed }); onSaved?.() }
-    catch (e) { alert(problem('Could not save name', e)) } finally { setBusy(false) }
+    catch (e) { fail('Could not save your name', e) } finally { setBusy(false) }
   }
   const hasAvatar = !!avatarSrc(profile?.avatar)
   const nameDirty = name.trim() && name.trim() !== profile?.displayName
@@ -6029,7 +6026,7 @@ function ItemPhotoField ({ groupId, item, onView, onChanged }) {
     // CAMERA permission, so the shell asks for it first. Measured 2026-09-23.
     let r = { camera: true }
     try { r = await call('shell:osScreen', { camera: true }) } catch {}
-    if (r && r.camera === false) { alert('PearList needs permission to use the camera. You can allow it in your phone\'s settings, or choose a photo you already have.'); return }
+    if (r && r.camera === false) { cameraBlocked(PICK_INSTEAD); return }
     // Right after the permission prompt the WebView will not open the camera: the
     // tap that started this has expired, and it opens a chooser only inside one.
     // Measured on the emulator 2026-09-23. Ask for one more tap instead of failing
@@ -6049,7 +6046,7 @@ function ItemPhotoField ({ groupId, item, onView, onChanged }) {
       cachePhotoUrl(res.photo.hash, 'thumb', prepared.thumb)
       setPhoto(res.photo)
       onChanged?.()
-    } catch (err) { alert(problem('Could not add that photo', err)) }
+    } catch (err) { fail('Could not add that photo', err) }
     setBusy(false)
   }
   async function remove () {
@@ -6057,7 +6054,7 @@ function ItemPhotoField ({ groupId, item, onView, onChanged }) {
     if (!ok) return
     setBusy(true)
     try { await call('item:setPhoto', { groupId, listId: item.listId, itemId: item.id, photo: null }); setPhoto(null); onChanged?.() }
-    catch (err) { alert(problem('Could not remove the photo', err)) }
+    catch (err) { fail('Could not remove the photo', err) }
     setBusy(false)
   }
 
@@ -6250,11 +6247,7 @@ function ItemSheet ({ open, item, groupId, onViewPhoto, onPhotoChanged, kind, no
               await onSave({ text: text.trim(), qty, assignees, assigneesChanged: [...assignees].sort().join() !== [...startAssignees].sort().join(), note: note.trim(), url: url.trim(), category, catTouched, remindAt, repeat, every: repeatPatch.every, days: repeatPatch.days, repeatChanged: !(sameSchedule || (!draftSched && !savedSched)) })
             } finally { setSaving(false) }
           }}>{saving ? 'Saving…' : 'Save'}</Button>
-          <Button variant='danger' disabled={saving} style={{ opacity: saving ? 0.5 : 1 }} onClick={async () => {
-            if (saving) return
-            setSaving(true)
-            try { await onDelete() } finally { setSaving(false) }
-          }}>Delete item</Button>
+          <Button variant='danger' disabled={saving} style={{ opacity: saving ? 0.5 : 1 }} onClick={onDelete}>Delete item</Button>
         </div>
       </BottomSheet>
       <WhenSheet open={pickWhen} value={shownAt} onClose={() => setPickWhen(false)}
