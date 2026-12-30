@@ -91,12 +91,12 @@ function onlyOnThisPhone ({ members, lists, seeders }) {
   return members.length === 1 && lists.length >= 3 && !!seeders && seeders.length === 0
 }
 
-function agoText (ms) {
+function spanText (ms) {
   const min = Math.floor(ms / 60000)
-  if (min < 1) return 'just now'
   const [n, unit] = min < 60 ? [min, 'minute'] : min < 24 * 60 ? [Math.floor(min / 60), 'hour'] : [Math.floor(min / (24 * 60)), 'day']
-  return `${n} ${unit}${n === 1 ? '' : 's'} ago`
+  return `${n} ${unit}${n === 1 ? '' : 's'}`
 }
+const agoText = (ms) => ms < 60000 ? 'just now' : spanText(ms) + ' ago'
 
 // The quiet line under a list's title while no other phone and no seeder is connected.
 // `status.away` (src/contact.js) is null while one is, and for the first seconds without.
@@ -108,4 +108,32 @@ function awayText (status, members, now) {
   return `Not connected. Last update ${agoText(now - at)}` + (unsent ? '.\nYour latest changes are not sent yet.' : '')
 }
 
-module.exports = { syncTrouble, onlyOnThisPhone, awayText }
+// The pop-up about a clock that is off, said once until that clock was right again.
+// `offset`: how far this phone is ahead of the network's time in ms, null where the system
+// does not say. Then only `gaps` (src/clockGap.js) are left: two clocks differ, and nobody
+// knows which one is wrong. `told`: what it was already said about.
+const CLOCK_OFF_MS = 2 * 60 * 1000
+const minutes = (ms) => spanText(Math.round(Math.abs(ms) / 60000) * 60000)
+function clockNotice ({ offset, gaps, members, told }) {
+  if (offset !== null) {
+    if (Math.abs(offset) < CLOCK_OFF_MS) return { notice: null, told: {} }
+    if (told.phone) return { notice: null, told }
+    const off = offset > 0
+      ? `${minutes(offset)} ahead. Changes you make here may not reach the others.`
+      : `${minutes(offset)} behind. Changes from the others may not show up here.`
+    return { notice: { title: "This phone's clock looks wrong", text: `It is ${off} Turn on automatic date and time in your phone's settings.` }, told: { phone: true } }
+  }
+  const next = { ...told }
+  for (const g of gaps) if (!g.ms) delete next[g.pubkey]
+  const first = Object.keys(next).length === 0
+  let notice = null
+  for (const g of gaps) {
+    const name = g.ms && !next[g.pubkey] && members.find((m) => m.pubkey === g.pubkey || m.keys?.includes(g.pubkey))?.displayName
+    if (!name) continue
+    next[g.pubkey] = true
+    if (first && !notice) notice = { title: 'Two clocks do not match', text: `This phone's clock and ${name}'s are ${minutes(g.ms)} apart. Check the time on both phones.` }
+  }
+  return { notice, told: next }
+}
+
+module.exports = { syncTrouble, onlyOnThisPhone, awayText, clockNotice }

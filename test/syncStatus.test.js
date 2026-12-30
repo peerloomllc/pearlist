@@ -6,7 +6,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 
-const { syncTrouble, onlyOnThisPhone, awayText } = require('../src/syncStatus')
+const { syncTrouble, onlyOnThisPhone, awayText, clockNotice } = require('../src/syncStatus')
 
 const status = (over = {}) => ({ writable: true, conns: 0, members: 0, lists: 0, ...over })
 
@@ -149,4 +149,31 @@ test('the quiet line says how long ago in one unit', () => {
   const ago = (ms) => awayText(status({ away: { at: now - ms, unsent: false } }), [{}, {}], now).replace('Not connected. Last update ', '')
   assert.deepEqual([-5000, 59e3, 60e3, 59 * 60e3, 3600e3, 23.9 * 3600e3, 86400e3, 3 * 86400e3].map(ago),
     ['just now', 'just now', '1 minute ago', '59 minutes ago', '1 hour ago', '23 hours ago', '1 day ago', '3 days ago'])
+})
+
+const MIN = 60 * 1000
+const people = [{ pubkey: 'me', displayName: 'Me' }, { pubkey: 'anna', displayName: 'Anna', keys: ['anna', 'annas-tablet'] }, { pubkey: 'ben', displayName: 'Ben' }]
+
+test('a wrong clock is said once, and again only after it was right in between', () => {
+  const look = (offset, told) => clockNotice({ offset, gaps: [], members: people, told })
+  const first = look(20 * MIN - 800, {})
+  assert.equal(first.notice.title, "This phone's clock looks wrong")
+  assert.equal(first.notice.text, "It is 20 minutes ahead. Changes you make here may not reach the others. Turn on automatic date and time in your phone's settings.")
+  assert.equal(look(20 * MIN, first.told).notice, null, 'not at every start')
+  assert.equal(look(119 * 1000, {}).notice, null, 'two minutes are fine')
+  const right = look(0, first.told)
+  assert.equal(right.notice, null)
+  assert.match(look(-3 * 60 * MIN, right.told).notice.text, /^It is 3 hours behind\. Changes from the others may not show up here\./)
+})
+
+test('where the phone cannot ask for the time, it says that two clocks differ and names nobody as wrong', () => {
+  const look = (gaps, told) => clockNotice({ offset: null, gaps, members: people, told })
+  const first = look([{ pubkey: 'annas-tablet', ms: -20 * MIN }, { pubkey: 'ben', ms: -20 * MIN }], {})
+  assert.equal(first.notice.text, "This phone's clock and Anna's are 20 minutes apart. Check the time on both phones.")
+  assert.equal(look([{ pubkey: 'annas-tablet', ms: -20 * MIN }, { pubkey: 'ben', ms: -20 * MIN }], first.told).notice, null, 'one pop-up, not one for each person')
+  assert.equal(look([], first.told).notice, null)
+  const right = look([{ pubkey: 'annas-tablet', ms: 0 }, { pubkey: 'ben', ms: 0 }], first.told)
+  assert.deepEqual(right, { notice: null, told: {} })
+  assert.ok(look([{ pubkey: 'ben', ms: 9 * MIN }], right.told).notice)
+  assert.equal(look([{ pubkey: 'someone-gone', ms: 9 * MIN }], {}).notice, null)
 })

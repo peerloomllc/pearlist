@@ -22,7 +22,7 @@ import { problem, terminated } from '../userText.js'
 import { isMyRow, isMine, myDeviceKeys } from '../selfKeys.js'
 import { collapseCrews, crewOf } from '../crews.js'
 import { deviceRemovalMessage } from '../removalText.js'
-import { syncTrouble, onlyOnThisPhone, awayText } from '../syncStatus.js'
+import { syncTrouble, onlyOnThisPhone, awayText, clockNotice } from '../syncStatus.js'
 import { itemPresets, dailyPresets, describeWhen, stepDays, stepMinutes, defaultExact } from '../reminderPresets.js'
 import { nextOccurrence, scheduleOf } from '../repeatTime.js'
 import { groupByReminder } from '../reminderGroups.js'
@@ -1987,6 +1987,8 @@ function OnlyHereNote ({ onSave, onClose }) {
   )
 }
 
+const CLOCK_TOLD_KEY = 'pearlist:clockTold' // see clockNotice in ../syncStatus.js
+
 // "Open a saved copy" on the CopiedData page: the file is asked for after the name.
 let openCopyNext = false
 
@@ -2300,6 +2302,22 @@ export default function App ({ onStartedOver }) {
   const maybeOnlyHere = !onlyHereSeen && onlyOnThisPhone({ members, lists, seeders: seeders || [] })
   useEffect(() => { if (maybeOnlyHere) call('seeder:list', {}).then(setSeeders).catch(() => {}) }, [maybeOnlyHere, gid])
   function closeOnlyHere () { try { localStorage.setItem(ONLY_HERE_KEY, '1') } catch {}; setOnlyHereSeen(true) }
+
+  // Runs with every status refresh. Alone in a space, a wrong clock harms nobody.
+  const [clockNote, setClockNote] = useState(null)
+  useEffect(() => {
+    if (phase !== 'home' || !syncStatus || members.length < 2) return
+    let stale = false
+    call('shell:clock:get', {}).then((r) => {
+      if (stale) return
+      let told = null
+      try { told = JSON.parse(localStorage.getItem(CLOCK_TOLD_KEY)) } catch {}
+      const next = clockNotice({ offset: r?.offset ?? null, gaps: syncStatus.clock || [], members, told: told || {} })
+      try { localStorage.setItem(CLOCK_TOLD_KEY, JSON.stringify(next.told)) } catch {}
+      if (next.notice) setClockNote(next.notice)
+    }).catch(() => {})
+    return () => { stale = true }
+  }, [phase, syncStatus, members])
 
   // Remember where we are, so a reload (notably the WebView freeze recovery) can
   // put us back. Written on change rather than on unload: the recovery terminates
@@ -3680,6 +3698,7 @@ export default function App ({ onStartedOver }) {
       <DeleteSpaceSheet open={sheet === 'deleteSpace'} onClose={() => { setSheet(null); setDeleteTarget(null) }} spaceName={deleteTarget?.name} onConfirm={() => deleteSpace(deleteTarget?.groupId)} />
       <LightningWalletModal open={sheet === 'wallet'} detected={lnDetected} onClose={() => setSheet(null)} />
       {/* Not over anything else that is open: it waits. */}
+      {clockNote ? <SeederModal title={clockNote.title} text={clockNote.text} onClose={() => setClockNote(null)} closeLabel='OK' /> : null}
       {newNotes && phase === 'home' && !showTour && !sheet && !view && !openListId && !viewPhoto && !listPicker && <WhatsNewModal sections={newNotes} onClose={() => setNewNotes(null)} />}
       <DonationReminderModal open={donateReminder && !newNotes} onDismiss={() => setDonateReminder(false)} onDonate={() => { setDonateReminder(false); goTab('about') }} />
       <GuidedTour open={showTour} onDone={dismissTour} />

@@ -2,6 +2,8 @@ package expo.modules.bgsync
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -37,6 +39,16 @@ class BgSyncModule : Module() {
         .edit().putBoolean("enabled", false).apply()
       ctx.stopService(Intent(ctx, BgSyncService::class.java))
       null
+    }
+
+    // How far the clock is ahead of the time Android itself got from the network, in ms.
+    Function("clockOffset") {
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return@Function null
+      try {
+        (System.currentTimeMillis() - SystemClock.currentNetworkTimeClock().millis()).toDouble()
+      } catch (e: java.time.DateTimeException) {
+        null // not known yet
+      }
     }
   }
 }
