@@ -28,6 +28,8 @@ import { nextOccurrence, scheduleOf } from '../repeatTime.js'
 import { groupByReminder } from '../reminderGroups.js'
 import { whatsNew, boldParts } from './whatsNew.js'
 import { inviteName } from '../shownText.js'
+import { findInvite } from '../invite.js'
+import { typedQty } from '../typedQty.js'
 import RELEASE_NOTES from '../../whats-new.json'
 import { ShareNetwork, Trash, Link, CaretRight, CaretLeft, CaretDown, X, Check, Plus, Minus, DotsThree, DotsSixVertical, ShoppingCart, Broom, ListChecks, ListBullets, Note, Lightning, CheckCircle, ArrowSquareOut, Info, GearSix, House, Sparkle, BellRinging, ArrowsClockwise, DeviceMobile, UsersThree, UserMinus, SignOut, PencilSimple, Palette, Broadcast, Archive, Camera, Image as ImageIcon, SquaresFour, Rows, PushPin, Tag } from '@phosphor-icons/react'
 
@@ -95,19 +97,6 @@ const effectiveNotifyMode = (list) => (['off', 'each', 'done'].includes(list?.no
 // URL fragment so it never reaches peerloomllc.com's server (it grants access).
 const INVITE_URL_BASE = 'https://peerloomllc.com/pearlist/join'
 function inviteUrl (key) { return key ? `${INVITE_URL_BASE}#${key}` : '' }
-// Accept a pasted/scanned/deep-linked invite in any shape: a full https/pear
-// URL (blob in the #fragment, an ?i= query, or after /join) or a bare blob.
-function parseInvite (text) {
-  const s = String(text || '').trim()
-  if (/^(https?:|pear:)/i.test(s)) {
-    const h = s.indexOf('#'); if (h !== -1) return s.slice(h + 1).trim()
-    const m = s.match(/[?&]i=([^&#]+)/); if (m) return decodeURIComponent(m[1]).trim()
-    const j = s.indexOf('/join'); if (j !== -1) return s.slice(j + 5).replace(/^[/?#]+/, '').trim()
-    return ''
-  }
-  return s
-}
-
 // One name for a linked device, used by the roster and by the Settings summary
 // line so the two cannot disagree. `platform` is device-link's own fallback and
 // is a bare string like "android"; `fallback` lets the rename field start EMPTY
@@ -433,6 +422,22 @@ function useBackLayer (active, onClose) {
   }, [active])
 }
 
+// With the iPhone keyboard open the page does not get smaller, it moves up, and the top
+// of a tall sheet or of a list ends up off the screen. The part still shown, or null
+// when nothing covers the page.
+function useShownArea () {
+  const [area, setArea] = useState(null)
+  useEffect(() => {
+    const vv = window.visualViewport
+    if (!vv) return
+    const fit = () => setArea(document.documentElement.clientHeight - vv.height > 100 ? { top: vv.offsetTop, height: vv.height } : null)
+    vv.addEventListener('resize', fit)
+    vv.addEventListener('scroll', fit)
+    return () => { vv.removeEventListener('resize', fit); vv.removeEventListener('scroll', fit) }
+  }, [])
+  return area
+}
+
 function BottomSheet ({ open, onClose, title, children, z = 100 }) {
   const [render, setRender] = useState(open)
   const [shown, setShown] = useState(false)
@@ -495,17 +500,7 @@ function BottomSheet ({ open, onClose, title, children, z = 100 }) {
       el.removeEventListener('touchcancel', onEnd)
     }
   }, [render])
-  // With the keyboard open the page does not get smaller, it moves up, and the
-  // top of a tall sheet ends up off the screen. Fit the part still shown.
-  const [area, setArea] = useState(null)
-  useEffect(() => {
-    const vv = window.visualViewport
-    if (!vv) return
-    const fit = () => setArea(document.documentElement.clientHeight - vv.height > 100 ? { top: vv.offsetTop, height: vv.height } : null)
-    vv.addEventListener('resize', fit)
-    vv.addEventListener('scroll', fit)
-    return () => { vv.removeEventListener('resize', fit); vv.removeEventListener('scroll', fit) }
-  }, [])
+  const area = useShownArea()
   useEffect(() => { if (area) document.activeElement?.scrollIntoView({ block: 'nearest' }) }, [area?.height])
   if (!render) return null
   return (
@@ -2570,12 +2565,12 @@ export default function App ({ onStartedOver }) {
   // until it is answered, so a WebView reload asks again instead of losing it.
   const [inviteLink, setInviteLink] = useState(null)
   useEffect(() => on('deeplink:invite', ({ url }) => {
-    if (parseInvite(url)) { setViewPhoto(null); setInviteLink(url); return }
+    if (findInvite(url)) { setViewPhoto(null); setInviteLink(url); return }
     call('shell:inviteDone', {}).catch(() => {})
     notify('Could not join', 'That does not look like an invite link.')
   }), [])
   const joinQuestion = inviteLink
-    ? <JoinQuestion key={inviteLink} name={inviteName(parseInvite(inviteLink))}
+    ? <JoinQuestion key={inviteLink} name={inviteName(findInvite(inviteLink))}
         onAnswer={() => call('shell:inviteDone', {}).catch(() => {})} onClose={() => setInviteLink(null)}
         onJoin={() => joinSpace(inviteLink).catch((e) => fail('Could not join', e))} />
     : null
@@ -2748,6 +2743,11 @@ export default function App ({ onStartedOver }) {
   // Drag: reorder items/groups (device-local) or drop an item into another group
   // to re-file it (recategorize, which syncs via ai:setCategory).
   const listScrollRef = useRef(null)
+  // The add box and the item just added both stay on screen above the keyboard.
+  // Null where the page itself gets smaller, as on older Android. A margin, because with a
+  // position TalkBack loses the places of a panel's buttons.
+  const shownArea = useShownArea()
+  const fitted = shownArea && openListId !== null && !isNoteList ? { height: shownArea.height, margin: `${shownArea.top}px auto 0` } : null
   const listsScrollRef = useRef(null)
   const recategorizeItem = useCallback((itemId, aisle) => {
     if (!gid || !openListId) return
@@ -2833,7 +2833,7 @@ export default function App ({ onStartedOver }) {
     setPhase('home'); setSheet('invite')
   }
   async function joinSpace (inviteInput) {
-    const inviteKey = parseInvite(inviteInput)
+    const inviteKey = findInvite(inviteInput)
     if (!inviteKey) throw new Error('That does not look like an invite link.')
     const { groupId } = await call('group:join', { inviteKey })
     await loadSpaces()
@@ -3133,18 +3133,25 @@ export default function App ({ onStartedOver }) {
     const t = String(text || '').trim(); if (!t || !gid || !openListId) return
     const pin = addTo // the group the header "+" aimed at, if any
     setDraft(''); setSuggestions([]); setAddTo(null)
-    composer.current?.blur?.() // dismiss the keyboard; show the full list
+    // The keyboard stays open for the next item, unless the quantity sheet comes first.
+    const grocery = openList?.kind === 'grocery'
+    const { text: name, qty } = grocery ? typedQty(t) : { text: t }
     // Groceries: choose quantity FIRST, then actually add on confirm/dismiss. The
     // row is added only after the quantity sheet closes, so it is not inserted
     // underneath the sheet where the just-added flash would be missed. The pin
     // rides along on the sheet, since the add happens on the other side of it.
-    if (openList?.kind === 'grocery' && askQty) { setSheet({ type: 'qty', text: t, aisle: pin }); return }
-    await addNow(t, pin, openList?.kind === 'grocery' ? 1 : undefined)
+    if (grocery && askQty) {
+      composer.current?.blur?.()
+      setSheet({ type: 'qty', text: name, qty: qty || 1, typed: t, aisle: pin })
+      return
+    }
+    await addNow(name, pin, grocery ? qty || 1 : undefined, t)
   }
 
   // The add itself, shared by the quantity sheet and a straight add. `qty` is set
-  // only for groceries, which also pick up a learned aisle for the text.
-  async function addNow (t, pin, qty) {
+  // only for groceries, which also pick up a learned aisle for the text. `typed` is what
+  // stood in the box, quantity included.
+  async function addNow (t, pin, qty, typed) {
     if (!t || !gid || !openListId) return
     let itemId = null
     try {
@@ -3152,7 +3159,7 @@ export default function App ({ onStartedOver }) {
     } catch (e) {
       // Back into the box, unless something new is being typed there.
       const empty = activeListIdRef.current === openListId && !composer.current?.value.trim()
-      if (empty) { setDraft(t); setAddTo(pin || null) }
+      if (empty) { setDraft(typed); setAddTo(pin || null) }
       fail(`Could not add "${t.length > 60 ? t.slice(0, 60) + '…' : t}"`, e, empty ? 'It is back in the box.' : '')
       return
     }
@@ -3517,7 +3524,7 @@ export default function App ({ onStartedOver }) {
   }
 
   return (
-    <div style={{ height: '100dvh', overflow: 'hidden', display: 'flex', flexDirection: 'column', maxWidth: 600, margin: '0 auto' }}>
+    <div style={{ height: '100dvh', overflow: 'hidden', display: 'flex', flexDirection: 'column', maxWidth: 600, margin: '0 auto', ...fitted }}>
       {banner ? <Banner text={banner} onClose={() => setBanner(null)} /> : null}
       {openListId !== null ? (
         // ===== List detail: the items of the open list + add-item bar =====
@@ -3723,8 +3730,13 @@ export default function App ({ onStartedOver }) {
         }}
         onDelete={() => { setSheet(null); deleteItems([sheet.item]) }}
       />
-      <QtySheet open={!!sheet && sheet.type === 'qty'}
-        onCommit={async (qty) => { const t = sheet?.text; const pin = sheet?.aisle; setSheet(null); await addNow(t, pin, qty) }}
+      <QtySheet open={!!sheet && sheet.type === 'qty'} start={sheet?.qty}
+        onCommit={async (qty) => {
+          const { text, aisle, typed } = sheet
+          setSheet(null)
+          composer.current?.focus() // for the next item, within the tap, or an iPhone keeps the keyboard shut
+          await addNow(text, aisle, qty, typed)
+        }}
       />
       <AssigneePickerSheet open={!!listPicker} onClose={() => setListPicker(null)} members={members} selfPubkey={selfPubkey} current={listPicker?.current}
         onPick={(pk) => { if (listPicker) assignList(listPicker.listId, pk) }} />
@@ -3879,7 +3891,7 @@ function JoinSheet ({ open, onClose, onJoin }) {
     <>
       <BottomSheet open={open} onClose={onClose} title='Join a space'>
         <div style={{ display: 'flex', flexDirection: 'column', gap: sp.md }}>
-          <Field value={code} onChange={setCode} placeholder='Paste the invite link' autoFocus />
+          <Field value={code} onChange={setCode} placeholder='Paste the invite link or message' autoFocus />
           <Button disabled={busy || !code.trim()} style={{ opacity: busy || !code.trim() ? 0.5 : 1 }} onClick={() => join()}>{busy ? 'Joining…' : 'Join'}</Button>
           <Button variant='secondary' onClick={() => setScanning(true)}>Scan QR code</Button>
         </div>
@@ -4773,7 +4785,8 @@ function ComposerBar ({ value, onChange, onSubmit, placeholder, inputRef, disabl
       ) : null}
       <div style={{ display: 'flex', gap: sp.sm }}>
         <input ref={inputRef} value={value} onChange={(e) => onChange(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !disabled) onSubmit() }} placeholder={placeholder} disabled={!!disabled} style={{ flex: 1, padding: '12px 14px', background: c.surface.input, color: disabled ? c.text.muted : c.text.primary, border: `1px solid ${c.border}`, borderRadius: r.md, fontSize: 16, outline: 'none' }} />
-        <button onClick={onSubmit} disabled={!!disabled} aria-label='Add' style={{ width: 46, borderRadius: r.md, border: 'none', background: disabled ? c.surface.input : c.primary, color: disabled ? c.text.muted : c.text.onPrimary, cursor: disabled ? 'default' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Plus size={22} weight='bold' /></button>
+        {/* Without this the tap takes the focus from the box, and the keyboard closes. */}
+        <button onMouseDown={(e) => e.preventDefault()} onClick={onSubmit} disabled={!!disabled} aria-label='Add' style={{ width: 46, borderRadius: r.md, border: 'none', background: disabled ? c.surface.input : c.primary, color: disabled ? c.text.muted : c.text.onPrimary, cursor: disabled ? 'default' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Plus size={22} weight='bold' /></button>
       </div>
     </div>
   )
@@ -5966,14 +5979,14 @@ function LightningWalletModal ({ open, detected = false, onClose }) {
 }
 
 // Quick quantity stepper shown right after adding an item to a grocery list.
-// Defaults to 1; dismissing keeps 1 (item:add already stored qty 1), Done saves.
+// Starts at the quantity that was typed ("milk x2"), or 1.
 // Grocery quantity step. The item is added only when this closes - via Done OR a
 // backdrop dismiss - both routed through a single guarded commit so the row is
 // never added twice and always lands after the sheet is gone.
-function QtySheet ({ open, onCommit }) {
+function QtySheet ({ open, start = 1, onCommit }) {
   const [qty, setQty] = useState(1)
   const committed = useRef(false)
-  useEffect(() => { if (open) { setQty(1); committed.current = false } }, [open])
+  useEffect(() => { if (open) { setQty(start); committed.current = false } }, [open])
   const commit = () => { if (committed.current) return; committed.current = true; onCommit(qty) }
   const stepBtn = { width: 48, height: 48, borderRadius: r.md, border: `1px solid ${c.border}`, background: c.surface.input, color: c.text.primary, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }
   return (
