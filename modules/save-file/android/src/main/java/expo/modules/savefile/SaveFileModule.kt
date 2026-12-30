@@ -105,7 +105,9 @@ class SaveFileModule : Module() {
   // Best-effort human label from the returned document URI, for telling the user
   // where their backup went. Querying the provider for DISPLAY_NAME would be more
   // correct, but this is a hint in a confirmation message, not a filename we act on.
+  // The Downloads folder has only a number for the file, so that one is named itself.
   private fun displayName(uri: String): String {
+    if (uri.startsWith("content://com.android.providers.downloads.documents/")) return "Downloads"
     val decoded = try { java.net.URLDecoder.decode(uri, "UTF-8") } catch (e: Exception) { uri }
     return decoded.substringAfterLast('/').substringAfterLast(':')
   }

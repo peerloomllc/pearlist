@@ -2484,11 +2484,11 @@ export default function App ({ onStartedOver }) {
   // then again whenever the shell says a new share arrived. The sheet waits until
   // there is a space to put it in.
   useEffect(() => {
-    const take = () => call('shell:share:take', {}).then((r) => {
+    const take = (pageLoaded = false) => call('shell:share:take', { pageLoaded }).then((r) => {
       if (r && (String(r.text || '').trim() || (r.images || []).length)) setShared(r)
     }).catch(() => {})
-    take()
-    return on('shell:shared', take)
+    take(true)
+    return on('shell:shared', () => take())
   }, [])
   useEffect(() => {
     if (shared && phase === 'home' && spaces.length && sheet !== 'shareIn') setSheet('shareIn')
@@ -3358,6 +3358,7 @@ export default function App ({ onStartedOver }) {
           await call('item:setPhoto', { groupId, listId, itemId, ...p }).catch(() => {})
         }
       }
+      call('shell:share:done', {}).catch(() => {})
       try { localStorage.setItem('pearlist:sharelast', JSON.stringify({ groupId, listId: target === 'new' ? 'new' : listId })) } catch {}
       if (groupId === gid) await loadLists(gid)
       setNavRequest({ groupId, listId })
@@ -3677,7 +3678,7 @@ export default function App ({ onStartedOver }) {
         onSaveTemplate={saveOpenListAsTemplate}
         onDelete={confirmDeleteOpenList} />
       <ShareInSheet open={sheet === 'shareIn'} shared={shared} spaces={spaces} activeId={activeSpaceId}
-        onClose={() => { setShared(null); setSheet(null) }} onSave={saveShared} />
+        onClose={() => { setShared(null); setSheet(null); call('shell:share:done', {}).catch(() => {}) }} onSave={saveShared} />
       <TemplatesSheet open={sheet === 'templates'} templates={templates} onClose={() => setSheet(null)} onUse={useTemplate} onDelete={deleteTemplate} />
       <LabelsSheet open={sheet === 'labels'} list={openList} allLabels={allLabels} onClose={() => setSheet('listOptions')} onSave={(labels) => setListLabels(openListId, labels)} />
       <RenameSheet open={sheet === 'renameList'} title='Rename' current={openList?.name} onClose={() => setSheet(null)} onSave={renameList} />

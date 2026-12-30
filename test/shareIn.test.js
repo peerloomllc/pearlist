@@ -28,8 +28,14 @@ test('the shell hands a share to the UI once, and tells it when a new one arrive
 test('the UI asks for a share at start and on each new one', () => {
   const ui = read('src/ui/App.jsx')
   assert.match(ui, /call\('shell:share:take'/)
-  assert.match(ui, /on\('shell:shared', take\)/)
+  assert.match(ui, /take\(true\)\s+return on\('shell:shared', \(\) => take\(\)\)/)
   assert.match(ui, /<ShareInSheet open=\{sheet === 'shareIn'\}/)
+})
+
+test('a share is kept until it is saved or cancelled, and only a page that loads gets it again', () => {
+  const shell = read('app/index.tsx')
+  assert.match(shell, /reply\(id, fresh \?\? \(args\?\.pageLoaded \? _shared : null\)\)/)
+  assert.equal(read('src/ui/App.jsx').split("call('shell:share:done'").length - 1, 2, 'after saving and on closing the sheet')
 })
 
 test('iOS: the Share Extension is set up and uses the App Group the app reads', () => {
