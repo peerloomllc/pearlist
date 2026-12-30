@@ -22,7 +22,7 @@ import { problem, terminated } from '../userText.js'
 import { isMyRow, isMine, myDeviceKeys } from '../selfKeys.js'
 import { collapseCrews, crewOf } from '../crews.js'
 import { deviceRemovalMessage } from '../removalText.js'
-import { syncTrouble, onlyOnThisPhone } from '../syncStatus.js'
+import { syncTrouble, onlyOnThisPhone, awayText } from '../syncStatus.js'
 import { itemPresets, dailyPresets, describeWhen, stepDays, stepMinutes, defaultExact } from '../reminderPresets.js'
 import { nextOccurrence, scheduleOf } from '../repeatTime.js'
 import { groupByReminder } from '../reminderGroups.js'
@@ -1850,8 +1850,8 @@ function GuidedTour ({ open, onDone, onCreate, onJoin, onRestore }) {
   // apps (so an all-iPhone space only syncs when open), while Android can keep
   // syncing in the background.
   const bgStep = isIOS()
-    ? { Icon: DeviceMobile, title: 'A note for iPhone', body: "iOS pauses apps in the background, so on iPhone PearList syncs and sends alerts mainly while it's open. If everyone in a space is on iPhone, updates only sync when someone has PearList open. Keep an Android device in the space for always-on background sync." }
-    : { Icon: ArrowsClockwise, title: 'Syncing in the background', body: "On Android, PearList can keep syncing even when it's closed (Settings → Background Sync), so updates arrive right away, and it keeps iPhone members in your space synced too." }
+    ? { Icon: DeviceMobile, title: 'A note for iPhone', body: "iOS pauses apps in the background, so on iPhone PearList syncs and sends alerts mainly while it's open. If everyone in a space is on iPhone, updates only sync when someone has PearList open. For always-on sync, use PeerLoom Seeder on a computer that stays on." }
+    : { Icon: ArrowsClockwise, title: 'Syncing in the background', body: "On Android, PearList can keep syncing while it's closed (Settings → Background Sync). Android 15 and newer stop this after about 6 hours, until you open PearList again. For always-on sync, use PeerLoom Seeder on a computer that stays on." }
   // First run only: the tour ends by handing off to create/join, so the space is
   // made with the tour's context behind it rather than before any of it.
   const handoff = onCreate && onJoin
@@ -1965,6 +1965,11 @@ function SyncBanner ({ status, retried = false, busy = false, onAction }) {
       ) : null}
     </div>
   )
+}
+
+function AwayLine ({ text }) {
+  if (!text) return null
+  return <div role='status' style={{ padding: `${sp.sm}px ${sp.base}px`, borderBottom: `1px solid ${c.divider}`, color: c.text.secondary, fontSize: 13, lineHeight: 1.45, textAlign: 'center', whiteSpace: 'pre-line' }}>{text}</div>
 }
 
 // Said once to someone who uses PearList alone (onlyOnThisPhone in ../syncStatus.js).
@@ -2365,8 +2370,9 @@ export default function App ({ onStartedOver }) {
     refresh()
     const offUpdated = on('group:updated', (d) => { if (!d || d.groupId === gid) refresh() })
     const offPeer = on('peer:connected', () => refresh())
+    const offContact = on('space:contact', (d) => { if (d?.groupId === gid) loadSyncStatus(gid) })
     const backstop = setInterval(refresh, 15000)
-    return () => { offUpdated(); offPeer(); clearInterval(backstop) }
+    return () => { offUpdated(); offPeer(); offContact(); clearInterval(backstop) }
   }, [phase, gid, openListId, selfPubkey, loadItems, loadLists, loadMembers, loadSyncStatus])
 
   // In-app banner when a peer assigns me an item (foreground case). The OS
@@ -3524,6 +3530,7 @@ export default function App ({ onStartedOver }) {
           {/* Also here, not just on the overview: inside a list is where someone
               meets the dead composer, so the reason has to be on the same screen. */}
           <SyncBanner status={syncStatus} retried={repairRetried} busy={repairing} onAction={repairSpace} />
+          <AwayLine text={awayText(syncStatus, members, Date.now())} />
           {isNoteList ? (
             // A note is free text, not a checklist: the whole body is one editor,
             // so there is no item list, no add-item composer and no aisle UI.
@@ -5470,9 +5477,10 @@ function ProfileView ({ profile, theme, onTheme, autoCollapse, onAutoCollapse, s
   const [notif, setNotif] = useState(false)
   const [bgSync, setBgSync] = useState(false)
   const [bgSyncSupported, setBgSyncSupported] = useState(false)
+  const [bgSyncLimited, setBgSyncLimited] = useState(false) // Android 15 and newer stop it after 6 hours
   useEffect(() => { setName(profile?.displayName || '') }, [profile])
   useEffect(() => { call('shell:notifications:get', {}).then((r) => setNotif(!!r?.enabled)).catch(() => {}) }, [])
-  useEffect(() => { call('shell:bgsync:get', {}).then((r) => { setBgSyncSupported(!!r?.supported); setBgSync(!!r?.enabled) }).catch(() => {}) }, [])
+  useEffect(() => { call('shell:bgsync:get', {}).then((r) => { setBgSyncSupported(!!r?.supported); setBgSyncLimited(!!r?.limited); setBgSync(!!r?.enabled) }).catch(() => {}) }, [])
   async function toggleNotif (v) {
     try {
       const r = await call('shell:notifications:set', { enabled: v })
@@ -5540,7 +5548,7 @@ function ProfileView ({ profile, theme, onTheme, autoCollapse, onAutoCollapse, s
   const [info, setInfo] = useState(null)
   const ABOUT = {
     Notifications: "Alerts you when someone assigns you an item or list, when someone joins one of your spaces and when items on a list you made are checked off. Alerts come from your phone itself, with no push server. With this off you still see banners while PearList is open.",
-    'Background Sync': "PearList normally syncs only while it is open. With this on, changes from others arrive even when the app is closed. Android shows an ongoing notification while it runs, and it uses a little more battery.",
+    'Background Sync': "PearList normally syncs only while it is open. With this on, changes from others also arrive while it is closed. Android shows an ongoing notification while it runs, and it uses a little more battery. Android 15 and newer stop it after about 6 hours, until you open PearList again. For always-on sync, use PeerLoom Seeder on a computer that stays on.",
     'Learned Aisles': "When you move an item to another aisle, PearList remembers it and puts that item there next time you add it. This stays on this phone. Clear it to forget every remembered aisle and let items sort themselves again.",
     'Seeder backup': "Run PeerLoom Seeder on a computer that stays on, like an Umbrel or a spare PC, and pair this phone with it. Everyone in your spaces then backs up to it. A new phone still needs a member's phone online to join a space.",
     'Connect Anywhere': "Your phones normally connect straight to each other. Some mobile networks block that, and then nothing syncs. With this on, PearList sends the scrambled data through a PeerLoom relay instead. The relay cannot read your lists and keeps nothing. It only sees that two devices are talking and how much data passed. With this off your phones only ever connect directly, so on those networks nothing syncs until they can.",
@@ -5637,7 +5645,9 @@ function ProfileView ({ profile, theme, onTheme, autoCollapse, onAutoCollapse, s
                 style={{ alignSelf: 'flex-start', background: c.surface.input, color: c.text.primary, border: `1px solid ${c.border}`, borderRadius: r.sm, padding: '7px 14px', fontSize: 13, fontFamily: FONT, cursor: 'pointer' }}>{reminderTime}</button>
             : null}
           control={<Toggle on={reminder.enabled} onChange={(v) => saveReminder({ ...reminder, enabled: v })} />} />
-        {bgSyncSupported ? <Setting onAbout={setInfo} title='Background Sync' about={ABOUT['Background Sync']} control={<Toggle on={bgSync} onChange={toggleBgSync} />} /> : null}
+        {bgSyncSupported ? <Setting onAbout={setInfo} title='Background Sync' about={ABOUT['Background Sync']} alignTop={bgSync && bgSyncLimited}
+          extra={bgSync && bgSyncLimited ? <span style={{ color: c.text.secondary, fontSize: 13, fontWeight: 300, lineHeight: 1.45 }}>Android stops this after about 6 hours unless you open PearList.</span> : null}
+          control={<Toggle on={bgSync} onChange={toggleBgSync} />} /> : null}
       </Collapsible>
       <Collapsible title='Lists' icon={ListChecks} {...sect('lists')} maxHeight={900}>
         <Setting onAbout={setInfo} first title='Checked items last' about={ABOUT['Checked items last']}

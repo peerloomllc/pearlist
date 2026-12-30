@@ -1026,7 +1026,7 @@ export default function Shell () {
           return reply(id, { theme: raw === 'light' ? 'light' : 'dark' })
         }
         case 'shell:bgsync:get': {
-          return reply(id, { supported: bgSyncSupported, enabled: await bgSyncEnabled() })
+          return reply(id, { supported: bgSyncSupported, limited: Platform.OS === 'android' && Platform.Version >= 35, enabled: await bgSyncEnabled() })
         }
         case 'shell:bgsync:set': {
           const on = !!args?.enabled

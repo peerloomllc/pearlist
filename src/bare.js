@@ -118,6 +118,7 @@ const engine = createGroupEngine({
 _engine = engine
 
 engine.start()
+require('./contact').watchContact(engine)
 
 if (Bare.platform === 'ios') require('./iosSleep').sleepWithApp(Bare, () => engine.swarm, { log: mark })
 
