@@ -2667,9 +2667,30 @@ const methods = {
     const base = viewFor(ctx, groupId)
     const existing = await readRow(base, itemKey(listId, itemId))
     if (!existing) throw new Error('item not found')
-    await putRow(ctx, groupId, itemKey(listId, itemId), { ...existing, deleted: true })
-    if (all === true) await fanOut(ctx, groupId, base, listId, existing, (mate) => ({ ...mate, deleted: true }))
-    return { ok: true }
+    const rows = [existing, ...(all === true ? await crewSiblings(base, listId, existing) : [])]
+    for (const row of rows) await putRow(ctx, groupId, itemKey(listId, row.id), { ...row, deleted: true })
+    return { ok: true, itemIds: rows.map((r) => r.id) }
+  },
+
+  // Undo for item:delete. A deleted row never comes back (no resurrection), but it
+  // still holds everything the item had, so this writes it again under a new id: the
+  // photo, aisle, person, reminder and repeat, and its place in the list. `uncheck` is
+  // for "Clear when checked", where what comes back is still to buy.
+  'item:restore': async ({ groupId, listId, itemIds, uncheck }, ctx) => {
+    const base = viewFor(ctx, groupId)
+    const list = await readRow(base, listKey(listId))
+    if (!list || list.deleted) throw new Error('list not found')
+    const restored = []
+    for (const id of Array.isArray(itemIds) ? itemIds : []) {
+      const row = await readRow(base, itemKey(listId, id))
+      if (!row || row.deleted !== true) continue
+      const itemId = newEntityId()
+      const open = uncheck ? { checked: false, ...(normalizeRepeat(row.repeat) ? { lastDoneAt: null } : {}) } : {}
+      await putRow(ctx, groupId, itemKey(listId, itemId), { ...row, id: itemId, deleted: false, ...open })
+      restored.push(itemId)
+    }
+    if (!restored.length) throw new Error('item not found')
+    return { itemIds: restored }
   },
 
   // THE SEAM (proposals/2026-07-27-recurring-chores.md). `checked` returned here

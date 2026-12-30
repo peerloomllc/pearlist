@@ -1,17 +1,13 @@
-// Pins how a failure is worded for a user.
-//
-// The app used to build these as `'Could not join: ' + e.message`, which rendered
-// "Could not join: that does not look like an invite link" - capitalised, then
-// not. Formatting at DISPLAY time rather than at the throw is deliberate: most of
-// these errors originate in the worklet, where they are technical strings that
-// logs and callers also read.
+// Pins how a failure is worded for a person: in plain words, never the text of the
+// system. Most errors come from the worklet, where they are technical strings that
+// logs and callers also read, so the wording happens where they are shown.
 
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('fs')
 const path = require('path')
 
-const { sentence, terminated, problem } = require('../src/userText.js')
+const { sentence, terminated, plainReason } = require('../src/userText.js')
 
 test('sentence capitalises the first character and nothing else', () => {
   assert.equal(sentence('that file is empty'), 'That file is empty')
@@ -37,39 +33,37 @@ test('terminated adds a full stop only when one is needed', () => {
   assert.equal(terminated(''), '')
 })
 
-test('problem joins prefix and message as two sentences', () => {
-  assert.equal(
-    problem('Could not join', new Error('that does not look like an invite link')),
-    'Could not join. That does not look like an invite link.'
-  )
-  // Accepts a bare string as well as an Error.
-  assert.equal(problem('Could not save', 'disk full'), 'Could not save. Disk full.')
+test('plainReason keeps the sentences the app wrote itself', () => {
+  assert.equal(plainReason(new Error('that does not look like an invite link')), 'That does not look like an invite link.')
+  assert.equal(plainReason(new Error('This link does not match the space you already have.')), 'This link does not match the space you already have.')
+  assert.equal(plainReason(new Error('only the owner can delete a space')), 'Only the owner can delete a space.')
+  assert.equal(plainReason(new Error('a note holds up to 10 photos')), 'A note holds up to 10 photos.')
 })
 
-test('problem strips punctuation the caller left on the prefix', () => {
-  for (const p of ['Could not join', 'Could not join:', 'Could not join: ', 'Could not join.']) {
-    assert.equal(problem(p, new Error('nope')), 'Could not join. Nope.')
+test('plainReason says known failures in plain words', () => {
+  assert.match(plainReason(new Error('Not writable')), /^This phone cannot change this space yet\./)
+  for (const m of ['item not found', 'list not found', 'unknown group: 4f2a']) assert.equal(plainReason(new Error(m)), 'It is no longer there. Someone may have deleted it.')
+  for (const e of [{ code: 'NO_ANSWER' }, { code: 'BACKEND_DOWN', message: 'boom' }, new Error('engine not initialized; call init first')]) {
+    assert.equal(plainReason(e), 'PearList is not answering. Close the app and open it again.')
   }
+  assert.equal(plainReason(new Error('avatar too large')), 'That picture is too large.')
 })
 
-// A worklet error with no message, or a rejection carrying nothing useful, must
-// not render as "Could not leave. ." - the prefix alone is a complete thought.
-test('problem degrades to the prefix when there is no message', () => {
-  assert.equal(problem('Could not leave', new Error('')), 'Could not leave.')
-  assert.equal(problem('Could not leave', null), 'Could not leave.')
-  assert.equal(problem('Could not leave', undefined), 'Could not leave.')
-  assert.equal(problem('Could not leave', {}), 'Could not leave.')
+test('plainReason never shows system text', () => {
+  const system = [
+    new SyntaxError("Unexpected token 'J', \"Join Famil\"... is not valid JSON"),
+    new Error('Unexpected end of JSON input'),
+    new TypeError('That is not a function.'), // a system error whatever its text
+    new Error('groupId required'), new Error(''), {}, null, undefined, 'disk full',
+  ]
+  for (const e of system) assert.equal(plainReason(e), 'Something went wrong. Try again.')
 })
 
-test('problem with no prefix still returns a formed sentence', () => {
-  assert.equal(problem('', new Error('something broke')), 'Something broke.')
-})
+const APP = fs.readFileSync(path.resolve(__dirname, '..', 'src/ui/App.jsx'), 'utf8').replace(/^\s*\/\/.*$/gm, '')
 
-// The guard against regressing to hand-built strings. This is the shape that
-// caused the original inconsistency, and it is easy to reintroduce.
-test('App.jsx does not hand-build "prefix: " + message strings', () => {
-  const src = fs.readFileSync(path.resolve(__dirname, '..', 'src/ui/App.jsx'), 'utf8')
-    .replace(/^\s*\/\/.*$/gm, '')
-  const handBuilt = src.match(/'[^']*: '\s*\+\s*(e\.message|\(e\?\.message)/g) || []
-  assert.deepEqual(handBuilt, [], 'route user-facing failures through problem() instead')
+// The two ways an error used to reach a person besides the pop-up.
+test('App.jsx has no system alerts and no errors in the green bar', () => {
+  assert.doesNotMatch(APP, /\balert\s*\(/, 'use notify() or fail()')
+  assert.deepEqual(APP.match(/setBanner\([^\n]*(Could not|\be\)|e\.message)[^\n]*/g) || [], [], 'use fail()')
+  assert.deepEqual(APP.match(/notify\([^\n]*\be(rr)?\??\.message[^\n]*/g) || [], [], 'the text of an error goes through plainReason')
 })

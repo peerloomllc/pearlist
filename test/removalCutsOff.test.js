@@ -243,8 +243,7 @@ test('the removal flow tells the truth on an UN-ARMED space', () => {
   assert.doesNotMatch(messages[0], /Stronger removal/,
     'never by pointing at a control that no longer exists')
 
-  // The BANNER too: a confirm is read once and dismissed, and the banner is what is
-  // still on screen when they look at the members list and see the person gone.
-  const after = body.slice(body.indexOf('setBanner'))
+  // The RESULT too: a confirm is read once and dismissed.
+  const after = body.slice(body.indexOf("call('member:remove'"))
   assert.match(after, /still change things/, 'the result must repeat the limit')
 })

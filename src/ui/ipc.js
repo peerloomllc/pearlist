@@ -176,9 +176,14 @@ const mockMethods = {
   'crew:save': async ({ groupId, crewId, name, members }) => { const g = mockGroup(groupId); const id = crewId || rid(); g.crews = withCrew({ crews: g.crews || {} }, { id, name, members, now: Date.now() }); return { crewId: id } },
   'crew:delete': async ({ groupId, crewId }) => { const g = mockGroup(groupId); g.crews = withoutCrew({ crews: g.crews || {} }, crewId); return { ok: true } },
   'item:delete': async ({ groupId, listId, itemId, all }) => {
-    const g = mockGroup(groupId); const it = g.items.get(itemId); it.deleted = true
-    if (all && it.crew) for (const r of g.items.values()) if (r.crew === it.crew) r.deleted = true
-    return { ok: true }
+    const g = mockGroup(groupId); const it = g.items.get(itemId)
+    const rows = [...g.items.values()].filter((r) => !r.deleted && (r === it || (all && it.crew && r.crew === it.crew)))
+    for (const r of rows) r.deleted = true
+    return { ok: true, itemIds: rows.map((r) => r.id) }
+  },
+  'item:restore': async ({ groupId, itemIds, uncheck }) => {
+    const g = mockGroup(groupId)
+    return { itemIds: itemIds.map((old) => { const id = rid(); g.items.set(id, { ...g.items.get(old), id, deleted: false, ...(uncheck ? { checked: false } : {}) }); return id }) }
   },
   'item:getAll': async ({ groupId, listId }) => [...mockGroup(groupId).items.values()].filter(i => i.listId === listId && !i.deleted),
   // Mirrors the worklet's ai:* methods using the same offline classifier, so the
@@ -250,6 +255,7 @@ const mockMethods = {
   'shell:openUrl': async ({ url }) => { try { window.open(url, '_blank', 'noopener') } catch {} return { ok: true } },
   'shell:share': async ({ title, text }) => { try { if (navigator.share) await navigator.share({ title, text }); else alert('Share:\n\n' + text) } catch {} return { ok: true } },
   'shell:canOpenURL': async () => ({ can: false }),
+  'shell:openSettings': async () => ({ ok: true }),
   'shell:clipboard': async ({ text }) => { try { await navigator.clipboard?.writeText?.(text) } catch {} return { ok: true } },
   'shell:haptic': async () => ({ ok: true }),
   'shell:navState': async () => ({ ok: true }),

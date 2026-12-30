@@ -66,16 +66,16 @@ test('the decision is the module, not a condition inlined in the toggle', () => 
   assert.match(src, /shouldClear/, 'App.jsx uses the shared rule')
   const body = fnBody(src, 'toggleItem')
   assert.match(body, /shouldClear\(/, 'the item toggle asks it')
-  assert.match(body, /item:delete/, 'and deletes through the ordinary delete method')
+  assert.match(body, /deleteItems\(/, 'and deletes the way every other delete does')
 })
 
 test('a cleared item is undoable, like a swipe-delete', () => {
-  // Three seconds of undo is the whole safety net for a destructive tap, and the
-  // toast already exists. Restoring UNCHECKED is the point: you cleared the wrong
-  // item, so what you want back is something still to buy.
-  const body = fnBody(app(), 'toggleItem')
-  assert.match(body, /setPendingUndo\(/, 'the undo toast is armed')
-  assert.match(body, /checked: false/, 'and the restored item is not checked again')
+  // Undo is the whole safety net for a destructive tap. Restoring UNCHECKED is the
+  // point: you cleared the wrong item, so what you want back is something still to buy.
+  const src = app()
+  assert.match(fnBody(src, 'toggleItem'), /deleteItems\(\[item\], \{ uncheck: true \}\)/)
+  assert.match(fnBody(src, 'deleteItems'), /setPendingUndo\(\{[^}]*uncheck/, 'the undo bar is armed')
+  assert.match(fnBody(src, 'undoDelete'), /item:restore[^\n]*uncheck: p\.uncheck/, 'and the restored item is not checked again')
 })
 
 test('the settings page carries the switch', () => {

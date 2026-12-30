@@ -887,6 +887,12 @@ export default function Shell () {
           if (!/^(https?|mailto|lightning):/i.test(String(args?.url))) return replyError(id, 'This link cannot be opened.')
           await Linking.openURL(args.url); return reply(id, { ok: true })
         }
+        // This app's page in the phone's settings, where a refused camera or
+        // notification permission can be allowed again.
+        case 'shell:openSettings': {
+          await Linking.openSettings()
+          return reply(id, { ok: true })
+        }
         case 'shell:canOpenURL': {
           const can = await Linking.canOpenURL(args?.url ?? '').catch(() => false)
           return reply(id, { ok: true, can: !!can })

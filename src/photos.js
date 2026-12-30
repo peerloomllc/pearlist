@@ -35,6 +35,9 @@ const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp']
 // cleared: last writer wins on the whole row, so a housemate's concurrent edit made
 // from the older row can bring the old reference back. Decided 2026-09-23.
 const REPLACED_GRACE_MS = 7 * 24 * 60 * 60 * 1000
+// A deleted item can come back with Undo (item:restore), photo included, for as long as
+// the app shows the button. Until this has passed, its photo counts as in use.
+const UNDO_KEEP_MS = 60 * 1000
 const MAINTAIN_FIRST_MS = 60 * 1000
 const MAINTAIN_EVERY_MS = 10 * 60 * 1000
 const LOCAL_READ_TIMEOUT_MS = 1500
@@ -116,12 +119,12 @@ async function recordRef (ctx, photo, groupId, extra = {}, at = null) {
 // A hash is FINAL (safe to clear with no grace) when it is not live and every
 // reference to it we can see is on a tombstoned item or inside a deleted list.
 // Tombstones cannot be undone (the no-resurrection rule), so nothing can bring
-// those rows back.
+// those rows back. The first minute after a delete is the exception (UNDO_KEEP_MS).
 //
 // `deadItems` holds every tombstoned item and every item in a deleted list, photo
 // or not, as an itemRef. A photo that was REPLACED on an item that has since been
 // deleted is no longer on any row, so only this can tell the sweep it is final.
-function liveSet (spaces) {
+function liveSet (spaces, now = Date.now()) {
   const live = new Map()   // hash -> { photo, groupId, listId, itemId }
   const final = new Set()
   const deadItems = new Set()
@@ -140,7 +143,8 @@ function liveSet (spaces) {
     }
     for (const it of s.items) {
       if (!it) continue
-      const dead = it.deleted === true || deletedLists.has(it.listId)
+      const undoable = it.deleted === true && Math.abs(now - it.updatedAt) < UNDO_KEEP_MS
+      const dead = (it.deleted === true && !undoable) || deletedLists.has(it.listId)
       if (dead && it.id) deadItems.add(itemRef(s.groupId, it.listId, it.id))
       if (!isPhoto(it.photo)) continue
       if (dead) { final.add(it.photo.hash); continue }
@@ -236,7 +240,7 @@ async function fetchMissing (ctx, photo, groupId, at = null) {
 // at a time, thumbnail first, so a big backlog does not flood the connection.
 async function maintain (ctx, { now = Date.now(), graceMs = REPLACED_GRACE_MS } = {}) {
   const spaces = await snapshotSpaces(ctx)
-  const sets = liveSet(spaces)
+  const sets = liveSet(spaces, now)
   const joined = new Set(spaces.map((s) => s.groupId))
   let fetched = 0
   for (const [, { photo, groupId, listId, itemId }] of sets.live) fetched += await fetchMissing(ctx, photo, groupId, itemRef(groupId, listId, itemId))
@@ -435,6 +439,6 @@ function photoMethods ({ viewFor, readRow, putRow, crewSiblings = async () => []
 
 module.exports = {
   photoMethods, prefetchRows, liveSet, sweepDecision, parseImage, isPhoto, notePhotos, NOTE_PHOTOS_MAX, NOTE_REF,
-  PHOTO_MAX_BYTES, THUMB_MAX_BYTES, REPLACED_GRACE_MS,
+  PHOTO_MAX_BYTES, THUMB_MAX_BYTES, REPLACED_GRACE_MS, UNDO_KEEP_MS,
   _resetCaches () { thumbCache.clear(); fullCache.clear() },
 }
