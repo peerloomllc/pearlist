@@ -2573,6 +2573,13 @@ export default function App ({ onStartedOver }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => on('back', goBack), [])
 
+  // Linked, but the page was loaded again while it waited for the tap on the other
+  // phone, so nothing here is waiting for linkThisDevice any more.
+  const linkWaiting = useRef(false)
+  const afterLinkRef = useRef(null)
+  afterLinkRef.current = afterLink
+  useEffect(() => on('paired', (d) => { if (d?.role === 'secondary' && !linkWaiting.current) afterLinkRef.current().catch(() => {}) }), [])
+
   // iPhone has no system back gesture for a WebView: a swipe right that starts at
   // the left edge does what Android's back does.
   useEffect(() => {
@@ -2830,6 +2837,7 @@ export default function App ({ onStartedOver }) {
     //
     // `canStartOver` lets the sheet offer the way out. The wording stays here,
     // because this function is the only thing that knows which failure it was.
+    linkWaiting.current = true
     try {
       const r = await call('device:consumePairLink', { url })
       if (r?.cancelled) return false
@@ -2840,7 +2848,11 @@ export default function App ({ onStartedOver }) {
         throw err
       }
       throw e
-    }
+    } finally { linkWaiting.current = false }
+    await afterLink()
+  }
+
+  async function afterLink () {
     // ANNOUNCE OUR PER-SPACE WRITER KEYS. Only matters for a phone that was
     // REMOVED and is coming back: its space writer key was revoked, and seedGroups
     // skips a space it never left, so nothing would ever re-grant it. It would land
