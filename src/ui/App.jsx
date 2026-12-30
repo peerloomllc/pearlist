@@ -2184,7 +2184,8 @@ export default function App ({ onStartedOver }) {
       setRevoke(st)
       if (!st || typeof st.isOwner !== 'boolean') return
       const row = spacesRef.current.find((s) => s.groupId === groupId)
-      if (row && !!row.owner !== st.isOwner) loadSpaces()
+      // The same for a new name (space:rename on the owner's phone).
+      if (row && (!!row.owner !== st.isOwner || (st.name && st.name !== row.name))) loadSpaces()
     }).catch(() => {
       if (seq === membersLoadSeqRef.current && activeGidRef.current === groupId) setRevoke(null)
     })
@@ -3108,6 +3109,11 @@ export default function App ({ onStartedOver }) {
     await loadMembers(gid, selfPubkey)
     setBanner(`${m.displayName || 'Member'} added back.`)
   }
+  async function renameSpace (name) {
+    if (!await attempt('Could not rename the space', () => ask('space:rename', { groupId: sheet.space.groupId, name }))) return
+    await loadSpaces()
+    setSheet('spaces')
+  }
   // Anyone can leave a space they are in (the owner deletes it instead). Retires
   // our own roster row, then forgets the space locally.
   async function leaveSpace (space) {
@@ -3603,7 +3609,7 @@ export default function App ({ onStartedOver }) {
         ) : (
         <>
           <TopBar
-            title={<button onClick={() => setSheet('spaces')} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: 'none', border: 'none', cursor: 'pointer', color: c.text.primary, fontSize: 20, fontWeight: 400, fontFamily: FONT, maxWidth: '100%' }}><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{activeSpace?.name || 'Space'}</span><CaretDown size={16} color={c.text.muted} weight='regular' /></button>}
+            title={<button onClick={() => { setSheet('spaces'); loadSpaces() }} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: 'none', border: 'none', cursor: 'pointer', color: c.text.primary, fontSize: 20, fontWeight: 400, fontFamily: FONT, maxWidth: '100%' }}><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{activeSpace?.name || 'Space'}</span><CaretDown size={16} color={c.text.muted} weight='regular' /></button>}
             right={<IconButton label='Invite' onClick={() => setSheet('invite')}><ShareIcon /></IconButton>}
           />
           <MembersBar members={members} onOpen={() => setSheet('members')} />
@@ -3649,7 +3655,10 @@ export default function App ({ onStartedOver }) {
       <InviteSheet open={sheet === 'invite'} onClose={() => setSheet(null)} inviteKey={activeSpace?.inviteKey} spaceName={activeSpace?.name} />
       <SpaceSwitcherSheet open={sheet === 'spaces'} onClose={() => setSheet(null)} spaces={spaces} activeId={activeSpaceId}
         onPick={switchSpace} onCreate={() => setSheet('start')} onJoin={() => setSheet('join')}
+        onRename={(space) => setSheet({ type: 'renameSpace', space })}
         onDelete={(s) => { setDeleteTarget(s); setSheet('deleteSpace') }} onLeave={leaveSpace} />
+      <RenameSheet open={sheet?.type === 'renameSpace'} title='Rename space' current={sheet?.space?.name} onClose={() => setSheet(null)} onSave={renameSpace}
+        note='Everyone in the space sees the new name. Phones that have not updated PearList keep the old one until they do.' />
       <StartSheet open={sheet === 'start'} onClose={() => setSheet(null)} onCreate={createSpace} />
       <JoinSheet open={sheet === 'join'} onClose={() => setSheet(null)} onJoin={joinSpace} />
       <ListOptionsSheet open={sheet === 'listOptions'} list={openList} members={members} selfPubkey={selfPubkey} canReset={items.some((i) => i.checked)} checkedCount={items.filter((i) => i.checked).length} onClose={() => setSheet(null)}
@@ -3671,7 +3680,7 @@ export default function App ({ onStartedOver }) {
         onClose={() => { setShared(null); setSheet(null) }} onSave={saveShared} />
       <TemplatesSheet open={sheet === 'templates'} templates={templates} onClose={() => setSheet(null)} onUse={useTemplate} onDelete={deleteTemplate} />
       <LabelsSheet open={sheet === 'labels'} list={openList} allLabels={allLabels} onClose={() => setSheet('listOptions')} onSave={(labels) => setListLabels(openListId, labels)} />
-      <RenameListSheet open={sheet === 'renameList'} current={openList?.name} onClose={() => setSheet(null)} onSave={renameList} />
+      <RenameSheet open={sheet === 'renameList'} title='Rename' current={openList?.name} onClose={() => setSheet(null)} onSave={renameList} />
       <CategorySheet open={sheet === 'category'} current={openList?.kind} onClose={() => setSheet(null)} onSave={(kind) => setListKind(openListId, kind)} />
       <NotifySheet open={sheet === 'notifyMode'} current={effectiveNotifyMode(openList)} onClose={() => setSheet(null)} onSave={(mode) => setNotifyMode(openListId, mode)} />
       <ListCompleteSheet open={sheet === 'listComplete'} listName={openList?.name} onClose={() => setSheet(null)} onDeleteChecked={() => deleteCheckedItems({ confirmed: true })} onDelete={deleteOpenList} onKeep={() => setSheet(null)} onStopShowing={() => { setAllDonePrompt(false); setSheet(null) }} />
@@ -3770,7 +3779,7 @@ function StartSheet ({ open, onClose, onCreate }) {
 // Owner gets Delete (tears the space down for everyone); everyone else gets
 // Leave (retires their roster row + forgets it here). Same slot, since they are
 // the two ways out and exactly one applies to you.
-function SpaceSwitcherSheet ({ open, onClose, spaces, activeId, onPick, onCreate, onJoin, onDelete, onLeave }) {
+function SpaceSwitcherSheet ({ open, onClose, spaces, activeId, onPick, onCreate, onJoin, onRename, onDelete, onLeave }) {
   return (
     <BottomSheet open={open} onClose={onClose} title='Spaces'>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginBottom: sp.base }}>
@@ -3782,6 +3791,9 @@ function SpaceSwitcherSheet ({ open, onClose, spaces, activeId, onPick, onCreate
                 <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.name}</span>
                 {active ? <Check size={18} color={c.primary} weight='bold' /> : null}
               </button>
+              {s.owner && s.available !== false ? (
+                <button onClick={() => onRename(s)} aria-label={`Rename ${s.name}`} style={{ width: 44, height: 44, flexShrink: 0, background: 'none', border: 'none', cursor: 'pointer', color: c.text.muted, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><PencilSimple size={17} weight='regular' /></button>
+              ) : null}
               {s.owner ? (
                 <button onClick={() => onDelete(s)} aria-label={`Delete ${s.name}`} style={{ width: 44, height: 44, flexShrink: 0, background: 'none', border: 'none', cursor: 'pointer', color: c.text.muted, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><TrashIcon size={17} /></button>
               ) : (
@@ -4927,13 +4939,14 @@ function CategorySheet ({ open, current, title = 'Category', onClose, onSave }) 
 
 // Rename copy stays GENERIC ("Rename", not "Rename list"). The sheet is opened
 // from a list of any kind, including a note, which is not a list at all.
-function RenameListSheet ({ open, current, onClose, onSave }) {
+function RenameSheet ({ open, title, current, note, onClose, onSave }) {
   const [name, setName] = useState('')
   useEffect(() => { if (open) setName(current || '') }, [open, current])
   return (
-    <BottomSheet open={open} onClose={onClose} title='Rename'>
+    <BottomSheet open={open} onClose={onClose} title={title}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: sp.md }}>
         <Field value={name} onChange={setName} autoFocus onEnter={() => name.trim() && onSave(name.trim())} />
+        {note ? <div style={{ color: c.text.secondary, fontSize: 14, fontWeight: 300, lineHeight: 1.45 }}>{note}</div> : null}
         <Button onClick={() => name.trim() && onSave(name.trim())}>Save</Button>
       </div>
     </BottomSheet>

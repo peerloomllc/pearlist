@@ -1055,10 +1055,7 @@ const methods = {
     const out = []
     for await (const { value } of ctx.localDb.createReadStream({ gt: 'groups:joined:', lt: 'groups:joined:~' })) {
       if (!value || !value.groupId) continue
-      const inviteKey = defaultEncodeInvite({
-        groupId: value.groupId, groupKey: value.groupKey, encryptionKey: value.encryptionKey,
-        bootstrap: value.bootstrap, name: value.name,
-      })
+      let name = value.name
       let owner = false
       const base = ctx.bases.get(value.groupId)
       if (base) {
@@ -1082,15 +1079,28 @@ const methods = {
           if (owner && base.writable && meta.gid === undefined && meta.deleted !== true) {
             await putRow(ctx, value.groupId, 'space', await readRow(base, 'space'))
           }
+          // The owner can rename a space (space:rename). This phone's own record, which
+          // invites and notifications read, takes the name of the signed row.
+          const signed = meta && meta.deleted !== true ? shownText(meta.name) : ''
+          if (signed && signed !== name) {
+            name = signed
+            const key = 'groups:joined:' + value.groupId
+            const now = (await ctx.localDb.get(key))?.value
+            if (now) await ctx.localDb.put(key, { ...now, name })
+          }
         } catch {}
       }
+      const inviteKey = defaultEncodeInvite({
+        groupId: value.groupId, groupKey: value.groupKey, encryptionKey: value.encryptionKey,
+        bootstrap: value.bootstrap, name,
+      })
       // A space whose base never opened is still IN this list, because the list is
       // read from localDb and the membership record survives a failed mount. Before
       // this flag it came back looking completely ordinary and then failed every
       // later call with 'unknown group', which the UI rendered as an empty space.
       const why = (ctx.engine && ctx.engine.unmounted && ctx.engine.unmounted.get(value.groupId)) || null
       out.push({
-        groupId: value.groupId, name: shownText(value.name) || 'Space', inviteKey,
+        groupId: value.groupId, name: shownText(name) || 'Space', inviteKey,
         joinedAt: value.joinedAt || 0, owner,
         available: !why, ...(why ? { unavailableReason: why } : {}),
       })
@@ -1248,6 +1258,17 @@ const methods = {
     if (existing) return { ok: true, owner: existing.owner }
     await putRow(ctx, groupId, 'space', { owner: pubkeyHex(ctx), name: String(name || ''), createdAt: Date.now() })
     return { ok: true, owner: pubkeyHex(ctx) }
+  },
+
+  // Owner only. Phones before this version keep showing the name from their invite.
+  'space:rename': async ({ groupId, name }, ctx) => {
+    const base = viewFor(ctx, groupId)
+    const meta = await readRow(base, 'space')
+    if (!await canActAsOwner(ctx, base, meta)) throw new Error('only the owner can rename a space')
+    const n = shownText(name).trim()
+    if (!n) throw new Error('a space needs a name')
+    await putRow(ctx, groupId, 'space', { ...meta, name: n })
+    return { ok: true }
   },
 
   // Delete a whole space. Owner only. Writes a `space` tombstone (only the owner's
@@ -1494,6 +1515,7 @@ const methods = {
 
     return {
       armed,
+      name: shownText(meta?.name),
       isOwner: canManage,
       canArm: allMembersSupportRevoke(rows, evicted),
       total: active.length,
