@@ -163,7 +163,7 @@ test('a wrong clock is said once, and again only after it was right in between',
   assert.equal(look(119 * 1000, {}).notice, null, 'two minutes are fine')
   const right = look(0, first.told)
   assert.equal(right.notice, null)
-  assert.match(look(-3 * 60 * MIN, right.told).notice.text, /^It is 3 hours behind\. Changes from the others may not show up here\./)
+  assert.match(look(-3 * 60 * MIN, right.told).notice.text, /^It is 3 hours behind\. Changes you make here may not reach the others\./)
 })
 
 test('where the phone cannot ask for the time, it says that two clocks differ and names nobody as wrong', () => {
