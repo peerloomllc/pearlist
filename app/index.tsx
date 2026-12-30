@@ -481,6 +481,11 @@ function callRawWithTimeout (method: string, args: any, timeoutMs: number): Prom
     sendToWorklet({ id, method, args })
   })
 }
+// This phone's model, for the question on the other phone while linking.
+function deviceModel (): string {
+  const model = Platform.OS === 'android' ? [Device.manufacturer, Device.modelName].filter(Boolean).join(' ') : Device.modelName
+  return model ? model.charAt(0).toUpperCase() + model.slice(1) : ''
+}
 function emitEvent (event: string, data?: any) {
   _webViewRef?.current?.injectJavaScript(`window.__pearEvent(${JSON.stringify(event)}, ${JSON.stringify(data ?? null)}); true;`)
 }
@@ -1112,7 +1117,7 @@ export default function Shell () {
           // above still work, so the error screen can still copy itself out.
           if (_workletError) return replyError(id, _workletError, _workletErrorCode === 'DEVICE_FILE' ? 'DEVICE_FILE' : 'BACKEND_DOWN')
           // Everything else goes to the worklet.
-          const wm = await callRaw(method, args)
+          const wm = await callRaw(method, method === 'device:consumePairLink' ? { ...args, phoneName: deviceModel() } : args)
           // A write that can change what should be scheduled: reconcile shortly
           // after, so a reminder set without ever leaving the app still lands.
           if (typeof method === 'string' && REMINDER_DIRTYING.test(method) && !(wm && wm.error != null)) scheduleRemindersRefresh()

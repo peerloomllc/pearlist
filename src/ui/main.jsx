@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { injectGlobalStyles, setTheme, loadTheme } from './theme.js'
-import App, { forgetOpenList } from './App.jsx'
+import App, { forgetOpenList, LinkConfirm } from './App.jsx'
 import ErrorBoundary from './ErrorBoundary.jsx'
 
 // Inject fonts + theme variables and apply the saved theme before first paint
@@ -13,7 +13,12 @@ setTheme(loadTheme())
 // from the beginning: everything it loads at the start failed before.
 function Root () {
   const [starts, setStarts] = useState(0)
-  return <App key={starts} onStartedOver={() => setStarts((n) => n + 1)} />
+  return (
+    <>
+      <App key={starts} onStartedOver={() => setStarts((n) => n + 1)} />
+      <LinkConfirm />
+    </>
+  )
 }
 
 createRoot(document.getElementById('root')).render(<ErrorBoundary onLeave={forgetOpenList}><Root /></ErrorBoundary>)

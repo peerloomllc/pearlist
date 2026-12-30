@@ -2,6 +2,19 @@
 
 Append-only, newest on top. See Constitution §4.
 
+## 2026-12-30 - Linking a phone asks first and shows the same number on both
+Tier: T3. Proposal approved by Tim 2026-12-29.
+Context: device linking is still switched off (`DEVICE_LINK_ENABLED`). This is the
+way it links once it is on.
+Decision: device-link runs with `confirmLink: true` (0.5.1). The phone that already has
+the account asks "Link this phone?" with the other phone's model, both show the same six
+digits, and only a tap on Link hands anything over. Cancel closes the link for good. The
+link carries `v=2`; a phone or a link without it is refused with what to update.
+`LinkConfirm` is rendered in main.jsx, outside App, because the question can come on any
+screen, also before the app has a space.
+Consequences: linking waits for a person, so `device:consumePairLink` can take the full 15
+minutes of the link. No release had linking on, so there are no older phones to link with.
+
 ## 2026-12-29 - Leaving a space removes its data and keys from this phone
 Tier: T2. Proposal approved by Tim 2026-12-29.
 Context: closing a space only stops it. Its cores and its row in localDb's history
