@@ -57,6 +57,12 @@ input::placeholder,textarea::placeholder{color:var(--color-text-muted);opacity:1
 input,textarea,select{min-height:44px}
 button{min-width:44px;min-height:44px;font-family:${FONT};transition:transform 120ms cubic-bezier(0.2,0,0,1)}
 button:active{transform:scale(0.97)}
+/* Two quick taps do not zoom, two fingers do. A row leaves sideways moves to the swipe,
+   except when zoomed in. */
+html{touch-action:manipulation}
+.swipe-row{touch-action:pan-y pinch-zoom}
+:root[data-zoomed] .swipe-row{touch-action:manipulation}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:1ms!important;animation-iteration-count:1!important;transition-duration:1ms!important}}
 @keyframes pearlist-spin{to{transform:rotate(360deg)}}
 @keyframes pearlist-pop{0%{transform:scale(0.7)}60%{transform:scale(1.12)}100%{transform:scale(1)}}
 @keyframes pearlist-pulse{0%,100%{opacity:0.45}50%{opacity:1}}
