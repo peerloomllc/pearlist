@@ -1,5 +1,41 @@
 [
   {
+    "version": "1.1.26",
+    "sections": [
+      {
+        "title": "New features",
+        "items": [
+          "Undo: after you delete something, you have 8 seconds to bring it back.",
+          "PearList tells you when a list isn't connected and when your latest changes haven't been sent yet.",
+          "Move items, sections and cards without dragging. Tap the grip and choose \"Move up\" or \"Move down\".",
+          "The owner of a space can rename it.",
+          "Type \"milk x2\" on a shopping list and the quantity is filled in for you."
+        ]
+      },
+      {
+        "title": "Improvements",
+        "items": [
+          "Text is easier to read and follows your phone's text size, buttons are easier to tap, and you can zoom in with two fingers.",
+          "Adding several things in a row is quicker, because the keyboard stays open.",
+          "Paste a whole invite message and PearList finds the link in it. It asks before you join.",
+          "Everyone sees the same list, even when the clock on someone's phone is wrong. PearList tells you if yours is.",
+          "Shared spaces are better protected. Update PearList on every phone in your household to get the most out of this.",
+          "Your lists are no longer copied into iCloud or Google backups. You can save a copy yourself in the settings.",
+          "The Android app asks for fewer permissions."
+        ]
+      },
+      {
+        "title": "Bug fixes",
+        "items": [
+          "iPhone: the screen no longer stays black when you come back after a few hours.",
+          "iPhone: tapping an invite link also works when PearList is closed.",
+          "New entries could stop arriving after you had added something without internet.",
+          "A phone that was away for a while now gets everything the others added."
+        ]
+      }
+    ]
+  },
+  {
     "version": "1.1.25",
     "sections": [
       {
@@ -180,17 +216,6 @@
         "title": "Bug fixes",
         "items": [
           "Pop-up notices no longer cover the Spaces menu at the top of the screen."
-        ]
-      }
-    ]
-  },
-  {
-    "version": "1.1.16",
-    "sections": [
-      {
-        "title": "New features",
-        "items": [
-          "You can now skip the \"How many?\" question when adding groceries. Turn off \"Ask how many\" in Settings > Lists & aisles and items go straight onto your list as one. You can still tap an item later to change the number."
         ]
       }
     ]
