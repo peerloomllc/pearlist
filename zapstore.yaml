@@ -3,20 +3,31 @@ repository: https://github.com/peerloomllc/pearlist
 name: PearList
 summary: Shared household lists over peer-to-peer - groceries, to-dos and chores, no account
 description: |
-  PearList keeps a household's shared lists in sync across everyone's phones,
-  peer to peer, with no server, no account and no third party in the middle.
+  PearList keeps your household's shared lists in sync across everyone's
+  phones. No account and no ads. Nobody else can read your lists.
 
-  One household group holds many lists. Any member can add, check off, rename,
-  assign and delete items, and every change syncs directly between your devices.
-  The assignee field doubles the grocery list as a chore board.
+  Make a grocery list, a to-do list, a chore board or a note. Anyone in your
+  household can add items, check them off, rename them, assign them and delete
+  them, and everyone sees the change. Groceries sort themselves into store
+  aisles. Assign an item to a person and any list doubles as a shared chore
+  board.
+
+  Your lists, notes and photos live on the phones of the people you share them
+  with. The phones sync with each other, encrypted end to end. When two phones
+  cannot connect directly, a PeerLoom relay can pass on the encrypted data. It
+  cannot read it and keeps nothing, and you can turn it off. PeerLoom cannot
+  read your lists or sell them.
 
   Features:
-  - Multiple shared lists per household (groceries, to-dos, chores)
-  - Add, check, rename, assign and delete items, synced across all members
+  - Multiple shared lists per household: groceries, to-dos, chores and notes
+  - Groceries grouped by store aisle, worked out on your phone
+  - Quantities, notes, links, photos and reminders on items
   - Assign items to a person to use any list as a chore board
-  - Join a household by scanning a QR code or tapping an invite link
-  - Fully offline-capable - your lists stay on your devices
-  - No account, no sign-up, no server
+  - Join by QR code or invite link, no account needed
+  - Works offline, syncs when your devices are online together
+  - Optional: a PeerLoom Seeder on a computer that stays on keeps everyone in
+    sync. It holds an encrypted copy that it cannot read
+  - Open source, no ads, no tracking
 
 tags:
   - lists

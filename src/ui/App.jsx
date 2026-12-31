@@ -1746,7 +1746,7 @@ function Onboarding ({ onStart, onJoin, onRestore, onLink }) {
       <div style={{ textAlign: 'center', marginBottom: sp.lg }}>
         <img src={APP_ICON} alt='' width={64} height={64} style={{ marginBottom: sp.sm, borderRadius: r.xl }} />
         <h1 style={{ fontSize: 28, fontWeight: 400, margin: 0, color: c.text.primary }}>PearList</h1>
-        <p style={{ color: c.text.secondary, fontSize: 15, fontWeight: 300, marginTop: sp.sm }}>Shared lists, one private space per group. No account, no server.</p>
+        <p style={{ color: c.text.secondary, fontSize: 15, fontWeight: 300, marginTop: sp.sm }}>Shared lists, one private space per group. No account. Nobody else can read your lists.</p>
       </div>
       <Button variant='primary' onClick={onStart}>Create a space</Button>
       <Button variant='secondary' onClick={onJoin}>Join with an invite</Button>
@@ -1847,7 +1847,7 @@ const TOUR_STEPS = [
   { Icon: CheckCircle, title: 'Tap a list to fill it', body: 'Open a list to add items, check them off, set quantities and assign an item to someone. Add a new list with the field at the bottom.' },
   { Icon: ShoppingCart, title: 'Shopping sorts itself', body: 'Items on a Shopping list land in supermarket aisles on their own. Drag one onto another aisle to re-file it and PearList remembers. Other lists can have sections you name yourself.' },
   { Icon: BellRinging, title: 'Know when things get done', body: 'PearList alerts you when someone assigns you an item, joins your space or checks items off a list you created. Every list has its own alert setting in its options menu.' },
-  { Icon: ShareNetwork, title: 'Invite your people', body: 'Tap the share icon to invite others. Everyone syncs peer-to-peer, with no account and no server.' },
+  { Icon: ShareNetwork, title: 'Invite your people', body: 'Tap the share icon to invite others. They do not need an account. Anyone who has the link can join, so share it only with people you trust.' },
 ]
 function GuidedTour ({ open, onDone, onCreate, onJoin, onRestore }) {
   useBackLayer(open, onDone)
@@ -5823,11 +5823,11 @@ function AboutView ({ onWallet }) {
     <FullScreen title='About'>
       <div style={{ textAlign: 'center', marginBottom: sp.lg }}>
         <h2 style={{ fontSize: 22, fontWeight: 400, margin: 0, color: c.text.primary }}>PearList</h2>
-        <p style={{ color: c.text.muted, fontSize: 14, marginTop: sp.xs }}>Private. Peer-to-Peer. No Servers.</p>
+        <p style={{ color: c.text.muted, fontSize: 14, marginTop: sp.xs }}>No account. Nobody else can read your lists.</p>
       </div>
 
       <Collapsible title='How it works' open={section === 'how'} onToggle={() => toggle('how')}>
-        <P>PearList syncs your household's lists directly between devices using peer-to-peer technology powered by Hypercore Protocol. Your lists never touch a server - they live only on the devices in your household. No accounts. No subscriptions. No data collection.</P>
+        <P>Your lists and photos live on the phones in your space. The phones sync with each other, encrypted, using peer-to-peer technology powered by Hypercore Protocol. When two phones cannot connect directly, a PeerLoom relay can pass on the encrypted data. It cannot read it and keeps nothing. You can turn it off in Settings under Connect Anywhere. If someone in your space adds a PeerLoom Seeder, it keeps an encrypted copy that it cannot read. No accounts. No subscriptions. No data collection.</P>
         <div style={{ display: 'flex' }}><Pill onClick={() => openUrl('https://pears.com/')}>Learn about P2P ↗</Pill></div>
       </Collapsible>
 
@@ -5845,8 +5845,8 @@ function AboutView ({ onWallet }) {
       </Collapsible>
 
       <Collapsible title='Share the app' open={section === 'share'} onToggle={() => toggle('share')}>
-        <P>Know someone who'd want a private, serverless way to share lists with their household? Share PearList with them.</P>
-        <div style={{ display: 'flex' }}><Pill onClick={() => call('shell:share', { title: 'PearList', text: 'Check out PearList - a private, peer-to-peer shared-list app with no servers or accounts.\n\nhttps://peerloomllc.com/pearlist/' })}>Share PearList</Pill></div>
+        <P>Know someone who'd want a private way to share lists with their household? Share PearList with them.</P>
+        <div style={{ display: 'flex' }}><Pill onClick={() => call('shell:share', { title: 'PearList', text: 'Check out PearList, an app for shared lists. No account, and nobody else can read your lists.\n\nhttps://peerloomllc.com/pearlist/' })}>Share PearList</Pill></div>
       </Collapsible>
 
       <Collapsible title='Contact' open={section === 'contact'} onToggle={() => toggle('contact')}>
