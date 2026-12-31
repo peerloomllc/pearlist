@@ -25,9 +25,15 @@ for avd in "${AVDS[@]}"; do
     mkdir -p "$dst_dir/$mode"
     for src in "$src_dir/$mode"/scene-*.png; do
       dst="$dst_dir/$mode/$(basename "$src")"
+      # The frame's camera sits where the clock is: move the clock to its right and the
+      # status bar down to its height. The frame's opening is 1080x2340 at +58+58.
       magick "$FRAME" \
-        \( "$src" -resize 1080x -gravity center -crop 1080x2340+0+0 +repage \) \
-        -geometry -7+6 -compose DstOver -composite \
+        \( "$src" -resize 1080x \
+          \( -clone 0 -crop 1080x56+0+110 -repage +0+42 \) \
+          \( -clone 0 -crop 90x56+36+42 -repage +124+86 \) \
+          \( -clone 0 -crop 180x56+860+42 -repage +860+86 \) \
+          -flatten -gravity center -crop 1080x2340+0+0 +repage \) \
+        -gravity northwest -geometry +58+58 -compose DstOver -composite \
         "$dst"
       echo "  framed $dst"
     done
