@@ -2,7 +2,7 @@
 
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { orderCards, moveCard } = require('../src/cardOrder.js')
+const { orderCards, moveCard, moveStep } = require('../src/cardOrder.js')
 
 const ls = (...ids) => ids.map((id) => ({ id }))
 const ids = (rows) => rows.map((l) => l.id)
@@ -29,4 +29,17 @@ test('dropping on itself or an unknown card changes nothing', () => {
   assert.deepEqual(moveCard(['a', 'b'], 'a', 'a'), ['a', 'b'])
   assert.deepEqual(moveCard(['a', 'b'], 'a', 'z'), ['a', 'b'])
   assert.deepEqual(moveCard(['a', 'b'], 'z', 'a'), ['a', 'b'])
+})
+
+test('a step changes places with the neighbour the user sees', () => {
+  assert.deepEqual(moveStep(['a', 'b', 'c'], ['a', 'b', 'c'], 'b', -1), ['b', 'a', 'c'])
+  assert.deepEqual(moveStep(['a', 'b', 'c'], ['a', 'b', 'c'], 'b', 1), ['a', 'c', 'b'])
+  // `h` is hidden by a label filter.
+  assert.deepEqual(moveStep(['a', 'h', 'b'], ['a', 'b'], 'a', 1), ['h', 'b', 'a'])
+})
+
+test('a step past either end, or of something not shown, changes nothing', () => {
+  assert.deepEqual(moveStep(['a', 'b'], ['a', 'b'], 'a', -1), ['a', 'b'])
+  assert.deepEqual(moveStep(['a', 'b'], ['a', 'b'], 'b', 1), ['a', 'b'])
+  assert.deepEqual(moveStep(['a', 'b'], ['b'], 'a', 1), ['a', 'b'])
 })

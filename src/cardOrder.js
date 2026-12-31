@@ -24,4 +24,11 @@ function moveCard (ids, id, targetId) {
   return out
 }
 
-module.exports = { orderCards, moveCard }
+// One place earlier (-1) or later (+1) among `shown`, the ones the user sees together.
+// `ids` also holds the others. Items and sections use it too.
+function moveStep (ids, shown, id, by) {
+  const at = shown.indexOf(id)
+  return at < 0 ? ids.slice() : moveCard(ids, id, shown[at + by])
+}
+
+module.exports = { orderCards, moveCard, moveStep }

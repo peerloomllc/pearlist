@@ -15,7 +15,7 @@ import { shouldClear } from '../clearOnChecked.js'
 import { checkedLast } from '../checkedLast.js'
 import { relaySummary } from '../relaySummary.js'
 import { LIST_COLORS, normalizeColor, isPinned, normalizeLabels, spaceLabels, hasLabels, LABELS_MAX, LABEL_MAX_LEN } from '../listStyle.js'
-import { orderCards, moveCard } from '../cardOrder.js'
+import { orderCards, moveCard, moveStep } from '../cardOrder.js'
 import { addCategory } from '../addToGroup.js'
 import { pairLinkProblem } from '../linkShape.js'
 import { plainReason, terminated } from '../userText.js'
@@ -1173,11 +1173,11 @@ function ItemRow ({ item, groupId, members, onToggle, onOpen, onPhoto, dragHandl
           ? <AvatarStack keys={item.crewRows.map((r) => r.assignee)} done={item.crewRows.map((r) => !!r.checked)} members={members} size={24} />
           : <AssigneeAvatar pubkey={item.assignee} members={members} size={24} />}
       </span> : null}
-      {dragHandle ? <span
+      {dragHandle ? <button
         onTouchStart={(e) => { e.stopPropagation(); dragHandle.onTouchStart?.(e) }}
         onPointerDown={(e) => { e.stopPropagation(); dragHandle.onPointerDown?.(e) }}
-        onClick={(e) => e.stopPropagation()} aria-label='Reorder'
-        data-drag style={{ flexShrink: 0, alignSelf: 'stretch', width: 44, minHeight: 44, color: c.text.muted, cursor: 'grab', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><DotsSixVertical size={20} weight='bold' /></span> : null}
+        onClick={(e) => { e.stopPropagation(); dragHandle.onClick?.() }} aria-label={`Move ${item.text}`}
+        data-drag style={{ flexShrink: 0, alignSelf: 'stretch', width: 44, minHeight: 44, padding: 0, background: 'none', border: 'none', color: c.text.muted, cursor: 'grab', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><DotsSixVertical size={20} weight='bold' /></button> : null}
     </div>
   )
 }
@@ -1401,7 +1401,7 @@ const HOLD_TOL = 10 // px of finger movement allowed during the hold; within thi
 // scroll/swipe and released. Elevation (lift look) is driven by React via the
 // `lifted` state; the hook only ever sets `transform`/`pointerEvents` imperatively
 // (never React-managed props like background), so it can't wipe a header's colour.
-function useAisleDrag ({ items, aisleView, scrollRef, builtins, sinkChecked, onReorderItems, onReorderAisles, onRecategorize }) {
+function useAisleDrag ({ items, aisleView, scrollRef, builtins, sinkChecked, onReorderItems, onReorderAisles, onRecategorize, onTap }) {
   const [dragOver, setDragOver] = useState(null) // { kind, aisle } - cross-aisle / header target highlight
   const [lifted, setLifted] = useState(null)     // { kind, id } - the elevated element (React renders the lift)
   // dragProps is useCallback([]) (stable handlers), which freezes begin/commit -
@@ -1410,7 +1410,7 @@ function useAisleDrag ({ items, aisleView, scrollRef, builtins, sinkChecked, onR
   // this per-render ref so the frozen commit always calls the CURRENT handlers.
   // Without this, cross-aisle recategorize silently no-ops (stale gid/openListId).
   const data = useRef({})
-  data.current = { items, aisleView, builtins, sinkChecked, onReorderItems, onReorderAisles, onRecategorize }
+  data.current = { items, aisleView, builtins, sinkChecked, onReorderItems, onReorderAisles, onRecategorize, onTap }
   const S = useRef({})
   const justDragged = useRef(false)
 
@@ -1469,7 +1469,7 @@ function useAisleDrag ({ items, aisleView, scrollRef, builtins, sinkChecked, onR
     const s = S.current
     if (!s.active) return
     const sd = scrollDelta(s)
-    const el = document.elementFromPoint(s.x, s.y) // s.el has pointer-events:none, so this sees beneath it
+    const el = s.moved ? document.elementFromPoint(s.x, s.y) : null // s.el has pointer-events:none, so this sees beneath it
     if (s.kind === 'item') {
       s.el.style.transform = `translateY(${s.y - s.startY + sd}px) scale(1.02)`
       const overAisle = aisleAtPoint(s.y)
@@ -1512,7 +1512,6 @@ function useAisleDrag ({ items, aisleView, scrollRef, builtins, sinkChecked, onR
       s.rowH = (s.rows[s.originIndex] && s.rows[s.originIndex].h) || 48
       s.newIndex = s.originIndex
     }
-    s.el.style.pointerEvents = 'none' // imperative (not React-managed) so hit-testing sees beneath
     s.el.style.transition = 'transform 120ms ease'
     setLifted({ kind: s.kind, id: s.id }) // React applies the elevated look
     positionDrag()
@@ -1527,6 +1526,10 @@ function useAisleDrag ({ items, aisleView, scrollRef, builtins, sinkChecked, onR
       if (Math.hypot(x - s.startX, y - s.startY) <= HOLD_TOL) { preventDefault && preventDefault() } // hold: block scroll
       else cleanup() // moved out -> it's a scroll/swipe; release the gesture
       return
+    }
+    if (!s.moved && Math.hypot(x - s.startX, y - s.startY) > HOLD_TOL) {
+      s.moved = true
+      s.el.style.pointerEvents = 'none' // imperative (not React-managed) so hit-testing sees beneath
     }
     preventDefault && preventDefault()
     positionDrag()
@@ -1557,7 +1560,8 @@ function useAisleDrag ({ items, aisleView, scrollRef, builtins, sinkChecked, onR
     if (S.current && S.current.id) cleanup()
     const s = S.current = { kind, id, aisle, el, startX: x, startY: y, x, y, active: false }
     s.onEnd = () => {
-      if (s.active) { commit(s); justDragged.current = true; setTimeout(() => { justDragged.current = false }, 350) }
+      // Held but never moved: a slow tap, which the click after this answers.
+      if (s.active && s.moved) { commit(s); justDragged.current = true; setTimeout(() => { justDragged.current = false }, 350) }
       cleanup()
     }
     if (source === 'touch') {
@@ -1578,6 +1582,7 @@ function useAisleDrag ({ items, aisleView, scrollRef, builtins, sinkChecked, onR
   const dragProps = useCallback((kind, id, aisle) => ({
     onTouchStart: (e) => { const t = e.touches[0]; if (t && !pinching(e)) begin(kind, id, aisle, dragEl(e.currentTarget, kind), t.clientX, t.clientY, 'touch') },
     onPointerDown: (e) => { if (e.pointerType === 'touch') return; if (e.button != null && e.button !== 0) return; begin(kind, id, aisle, dragEl(e.currentTarget, kind), e.clientX, e.clientY, 'mouse') },
+    onClick: () => { if (!justDragged.current) data.current.onTap(kind, id) },
   }), [])
 
   // Clean up any active drag listeners/timers/rAF if the component unmounts.
@@ -1612,6 +1617,23 @@ function orderRows (rows, itemOrder) {
   })
 }
 
+// The groups of a list and their rows, in the order shown.
+function groupSections (items, { aisleOrder, itemOrder, sinkChecked, builtins }) {
+  const buckets = new Map()
+  for (const it of items) {
+    // Keyword classification is synchronous, so an item's aisle is known the
+    // moment it is added. Nothing is ever mid-flight, which is why there is no
+    // longer a transient "Sorting…" group here.
+    const key = aisles.bucketOf(it.category)
+    if (!buckets.has(key)) buckets.set(key, [])
+    buckets.get(key).push(it)
+  }
+  return orderAisles([...buckets.keys()], aisleOrder, builtins).map((a) => {
+    const rows = orderRows(buckets.get(a), itemOrder)
+    return { aisle: a, items: sinkChecked ? checkedLast(rows) : rows }
+  })
+}
+
 // Grocery lists render items grouped under aisle headers in device-local order.
 // Headers collapse/expand (tap) and show an open/total count. Long-press an item
 // or a header to drag: items reorder within their aisle, or drop into another
@@ -1642,19 +1664,7 @@ function CollapsibleRows ({ collapsed, children }) {
 }
 
 function AisleGroupedItems ({ items, renderRow, collapsed, onToggle, onAddTo, aisleOrder, itemOrder, sinkChecked, dragProps, dragOver, lifted, didDrag, flashId, builtins = aisles.AISLES, fallbackLabel = aisles.FALLBACK }) {
-  const buckets = new Map()
-  for (const it of items) {
-    // Keyword classification is synchronous, so an item's aisle is known the
-    // moment it is added. Nothing is ever mid-flight, which is why there is no
-    // longer a transient "Sorting…" group here.
-    const key = aisles.bucketOf(it.category)
-    if (!buckets.has(key)) buckets.set(key, [])
-    buckets.get(key).push(it)
-  }
-  const sections = orderAisles([...buckets.keys()], aisleOrder, builtins).map((a) => {
-    const rows = orderRows(buckets.get(a), itemOrder)
-    return { aisle: a, items: sinkChecked ? checkedLast(rows) : rows }
-  })
+  const sections = groupSections(items, { aisleOrder, itemOrder, sinkChecked, builtins })
   return (
     <>
       {sections.map(({ aisle, items: rows }) => {
@@ -1677,7 +1687,7 @@ function AisleGroupedItems ({ items, renderRow, collapsed, onToggle, onAddTo, ai
                 ? <span style={{ fontSize: 12, fontWeight: 600, color: c.primary, flexShrink: 0, maxWidth: 170, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Move to {label}</span>
                 : <span style={{ fontFamily: MONO, fontSize: 12, color: c.text.secondary, background: c.surface.input, borderRadius: r.sm, padding: '1px 7px', flexShrink: 0 }}>{open < rows.length ? `${open}/${rows.length}` : rows.length}</span>}
               {onAddTo ? <button onClick={(e) => { e.stopPropagation(); if (didDrag?.()) return; onAddTo(aisle) }} aria-label={`Add to ${label}`} style={{ flexShrink: 0, padding: 0, background: 'none', border: 'none', color: c.text.secondary, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Plus size={18} weight='bold' /></button> : null}
-              {dragProps ? <span {...dragProps('aisle', aisle, aisle)} onClick={(e) => e.stopPropagation()} aria-label='Reorder aisle' data-drag style={{ flexShrink: 0, width: 44, height: 44, color: c.text.muted, cursor: 'grab', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><DotsSixVertical size={18} weight='bold' /></span> : null}
+              {dragProps ? <button {...dragProps('aisle', aisle, aisle)} aria-label={`Move ${label}`} data-drag style={{ flexShrink: 0, width: 44, height: 44, padding: 0, background: 'none', border: 'none', color: c.text.muted, cursor: 'grab', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><DotsSixVertical size={18} weight='bold' /></button> : null}
             </div>
             <CollapsibleRows collapsed={isCollapsed}>
               {rows.map((it) => {
@@ -2834,7 +2844,40 @@ export default function App ({ onStartedOver }) {
     onReorderItems: (order) => patchAisleView({ itemOrder: order }),
     onReorderAisles: (order) => patchAisleView({ aisleOrder: order }),
     onRecategorize: recategorizeItem,
+    onTap: (kind, id) => setSheet({ type: 'move', kind, id }),
   })
+
+  // What the move panel is about: its place among the ones it can change places with.
+  const cardPeers = (id) => { const g = cardGroups(shownLists, lists, loadCardOrder(gid)); return [g.pinned, g.others].find((ls) => ls.some((l) => l.id === id)) || [] }
+  const moving = (() => {
+    if (sheet?.type !== 'move') return null
+    const { kind, id } = sheet
+    const about = (title, ids, place, onStep) => { const at = ids.indexOf(id); return at < 0 ? null : { kind, title, at, count: ids.length, place: place(at), onStep: (by) => onStep(ids, by) } }
+    if (kind === 'card') {
+      return about(lists.find((l) => l.id === id)?.name, cardPeers(id).map((l) => l.id), (at) => `Row ${Math.floor(at / 2) + 1}, ${at % 2 ? 'right' : 'left'}`, (ids, by) => {
+        const all = cardGroups(shownLists, lists, loadCardOrder(gid)).fullOrder.map((l) => l.id)
+        saveCardOrder(gid, moveStep(all, ids, id, by))
+        setSheet({ ...sheet }) // the saved order is not state, so draw again
+      })
+    }
+    const sections = groupSections(items, { ...aisleView, sinkChecked, builtins: groupBuiltins })
+    const nameOf = (a) => a === aisles.FALLBACK ? fallbackLabel : a
+    if (kind === 'aisle') return about(nameOf(id), sections.map((s) => s.aisle), (at) => `${at + 1} of ${sections.length}`, (ids, by) => patchAisleView({ aisleOrder: moveStep(ids, ids, id, by) }))
+    const section = sections.find((s) => s.items.some((it) => it.id === id))
+    const item = section?.items.find((it) => it.id === id)
+    if (!item) return null
+    // Ticked items stay behind the open ones, so each only moves among its own.
+    const peers = section.items.filter((it) => !sinkChecked || !it.checked === !item.checked).map((it) => it.id)
+    return about(item.text, peers, (at) => `${nameOf(section.aisle)}, ${at + 1} of ${peers.length}`, (ids, by) => patchAisleView({ itemOrder: moveStep(sections.flatMap((s) => s.items.map((it) => it.id)), ids, id, by) }))
+  })()
+  // Someone else deleted it meanwhile.
+  useEffect(() => { if (sheet?.type === 'move' && !moving) setSheet(null) }, [sheet, !moving])
+  // Keep what moves in sight above the panel.
+  useEffect(() => {
+    if (!moving || moving.kind === 'card') return
+    const at = moving.kind === 'item' ? 'data-item-id' : 'data-aisle-header'
+    listScrollRef.current?.querySelector(`[${at}="${CSS.escape(sheet.id)}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }, [moving?.place])
 
   // Just-added item: scroll it into view (it can land mid-list under its aisle,
   // or off-screen on a long list) and briefly flash it. Waits until no sheet is
@@ -3621,7 +3664,8 @@ export default function App ({ onStartedOver }) {
             </>
           ) : (
           <>
-          <div ref={listScrollRef} style={{ flex: 1, minHeight: 0, overflowY: 'auto', paddingBottom: 80 }}>
+          {/* More room below while the move panel covers the last rows. */}
+          <div ref={listScrollRef} style={{ flex: 1, minHeight: 0, overflowY: 'auto', paddingBottom: moving ? '50vh' : 80 }}>
             {items.length === 0
               ? <div style={{ textAlign: 'center', color: c.text.muted, fontSize: 15, padding: `${sp.xxxl}px ${sp.xl}px` }}>Nothing here yet. Add the first thing below.</div>
               : (() => {
@@ -3733,12 +3777,14 @@ export default function App ({ onStartedOver }) {
         note='Everyone in the space sees the new name. Phones that have not updated PearList keep the old one until they do.' />
       <StartSheet open={sheet === 'start'} onClose={() => setSheet(null)} onCreate={createSpace} />
       <JoinSheet open={sheet === 'join'} onClose={() => setSheet(null)} onJoin={joinSpace} />
+      <MoveSheet move={moving} onClose={() => setSheet(null)} />
       <ListOptionsSheet open={sheet === 'listOptions'} list={openList} members={members} selfPubkey={selfPubkey} canReset={items.some((i) => i.checked)} checkedCount={items.filter((i) => i.checked).length} onClose={() => setSheet(null)}
         grouped={!byReminder && grouped && presentAisles.length > 1} allCollapsed={allCollapsed} groupNoun={groupNoun}
         onToggleCollapseAll={() => { toggleCollapseAll(); setSheet(null) }}
         byReminder={byReminder} onToggleByReminder={() => { patchAisleView({ byReminder: !byReminder }); setSheet(null) }}
         onRename={() => setSheet('renameList')}
         onPin={() => { toggleListPin(openList); setSheet(null) }}
+        onMove={listView === 'cards' && cardPeers(openListId).length > 1 ? () => setSheet({ type: 'move', kind: 'card', id: openListId }) : null}
         onColor={(color) => setListColor(openListId, color)}
         onLabels={() => setSheet('labels')}
         onCategory={() => setSheet('category')}
@@ -4321,6 +4367,16 @@ function ListViewSwitch ({ view, onChange, children }) {
   )
 }
 
+function cardGroups (lists, allLists, saved) {
+  const rank = (l) => CATEGORIES.findIndex((cat) => cat.key === categoryOf(l.kind).key)
+  // The order covers every list, so dragging while a label filter hides some
+  // does not move the hidden ones.
+  const fullOrder = orderCards(allLists.slice().sort((a, b) => rank(a) - rank(b)), saved)
+  const shown = new Set(lists.map((l) => l.id))
+  const ordered = fullOrder.filter((l) => shown.has(l.id))
+  return { fullOrder, pinned: ordered.filter(isPinned), others: ordered.filter((l) => !isPinned(l)) }
+}
+
 // The Lists page as cards in two columns, pinned ones first in their own group.
 // Cards fill left to right, then down. Press and hold a card to drag it; the
 // order is kept per space on this phone (src/cardOrder.js) and a card only moves
@@ -4328,14 +4384,7 @@ function ListViewSwitch ({ view, onChange, children }) {
 function ListCards ({ lists, allLists = lists, previews, groupId, members, onOpen, scrollRef }) {
   const [saved, setSaved] = useState(() => loadCardOrder(groupId))
   useEffect(() => { setSaved(loadCardOrder(groupId)) }, [groupId])
-  const rank = (l) => CATEGORIES.findIndex((cat) => cat.key === categoryOf(l.kind).key)
-  // The order covers every list, so dragging while a label filter hides some
-  // does not move the hidden ones.
-  const fullOrder = orderCards(allLists.slice().sort((a, b) => rank(a) - rank(b)), saved)
-  const shown = new Set(lists.map((l) => l.id))
-  const ordered = fullOrder.filter((l) => shown.has(l.id))
-  const pinned = ordered.filter(isPinned)
-  const others = ordered.filter((l) => !isPinned(l))
+  const { fullOrder, pinned, others } = cardGroups(lists, allLists, saved)
   const drag = useCardDrag({ scrollRef, onDrop: (id, targetId) => {
     const next = moveCard(fullOrder.map((l) => l.id), id, targetId)
     setSaved(next); saveCardOrder(groupId, next)
@@ -4937,7 +4986,7 @@ function DetailHeader ({ title, assignee, members, onBack, onOptions }) {
 // a note, which is not a list. ListCompleteSheet still says "Delete list" and
 // should: it only ever fires when every item on a list is checked, and a note's
 // lines are never checked, so a note cannot reach it.
-function ListOptionsSheet ({ open, list, members, selfPubkey, canReset, checkedCount = 0, onDeleteChecked, grouped, allCollapsed, groupNoun = 'aisle', onToggleCollapseAll, byReminder, onToggleByReminder, onClose, onRename, onPin, onColor, onLabels, onCategory, onNotify, onAssign, onReset, onSaveTemplate, onDelete }) {
+function ListOptionsSheet ({ open, list, members, selfPubkey, canReset, checkedCount = 0, onDeleteChecked, grouped, allCollapsed, groupNoun = 'aisle', onToggleCollapseAll, byReminder, onToggleByReminder, onClose, onRename, onPin, onMove, onColor, onLabels, onCategory, onNotify, onAssign, onReset, onSaveTemplate, onDelete }) {
   if (!list) return null
   const Row = ({ onClick, danger, children }) => (
     <button onClick={onClick} style={{ display: 'flex', alignItems: 'center', gap: sp.md, width: '100%', padding: `${sp.md}px ${sp.xs}px`, background: 'none', border: 'none', borderTop: `1px solid ${c.divider}`, cursor: 'pointer', color: danger ? c.error : c.text.primary, fontSize: 16, fontWeight: 300 }}>{children}</button>
@@ -4956,6 +5005,7 @@ function ListOptionsSheet ({ open, list, members, selfPubkey, canReset, checkedC
     <BottomSheet open={open} onClose={onClose} title={list.name}>
       <Row onClick={onRename}><span style={{ flex: 1, textAlign: 'left' }}>Rename</span></Row>
       <Row onClick={onPin}><span style={{ flex: 1, textAlign: 'left' }}>{isPinned(list) ? 'Unpin' : 'Pin to the top'}</span><PushPin size={18} color={c.text.secondary} weight={isPinned(list) ? 'fill' : 'regular'} /></Row>
+      {onMove ? <Row onClick={onMove}><span style={{ flex: 1, textAlign: 'left' }}>Move card</span></Row> : null}
       <ColorSwatches value={normalizeColor(list.color)} onChange={onColor} />
       <Row onClick={onLabels}><span style={{ flex: 1, textAlign: 'left' }}>Labels</span><span style={{ color: c.text.secondary, fontSize: 14, maxWidth: '55%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{normalizeLabels(list.labels).join(', ') || 'None'}</span><Tag size={18} color={c.text.secondary} weight='regular' /></Row>
       <Row onClick={onCategory}><span style={{ flex: 1, textAlign: 'left' }}>Category</span><CatIcon size={18} color={cat.color} weight='regular' /><span style={{ color: c.text.secondary, fontSize: 14 }}>{cat.label}</span></Row>
@@ -4967,6 +5017,24 @@ function ListOptionsSheet ({ open, list, members, selfPubkey, canReset, checkedC
       {checkedCount > 0 && list.kind !== 'chore' ? <Row onClick={onDeleteChecked} danger><span style={{ flex: 1, textAlign: 'left' }}>Delete checked items</span><span style={{ color: c.text.secondary, fontSize: 14 }}>{checkedCount}</span></Row> : null}
       <Row onClick={onSaveTemplate}><span style={{ flex: 1, textAlign: 'left' }}>Save as template</span><span style={{ color: c.text.muted, fontSize: 13 }}>this phone</span></Row>
       {canDelete ? <Row onClick={onDelete} danger><span style={{ flex: 1, textAlign: 'left' }}>Delete</span></Row> : null}
+    </BottomSheet>
+  )
+}
+
+// Moving an item, a section or a card without dragging. It stays open for the next
+// step and says the new place, also to a screen reader.
+function MoveSheet ({ move, onClose }) {
+  const kept = useRef(null) // still shown while the panel slides away
+  if (move) kept.current = move
+  const m = kept.current
+  if (!m) return null
+  // aria-disabled, not disabled: a disabled button would lose the focus at either end.
+  const step = (label, by, end) => <Button variant='secondary' aria-disabled={end} onClick={() => { if (!end) m.onStep(by) }} style={{ marginTop: sp.sm, opacity: end ? 0.5 : 1 }}>{label}</Button>
+  return (
+    <BottomSheet open={!!move} onClose={onClose} title={m.title}>
+      <div role='status' style={{ textAlign: 'center', color: c.text.secondary, fontSize: 14, marginBottom: sp.sm }}>{m.place}</div>
+      {step(m.kind === 'card' ? 'Move earlier' : 'Move up', -1, m.at === 0)}
+      {step(m.kind === 'card' ? 'Move later' : 'Move down', 1, m.at === m.count - 1)}
     </BottomSheet>
   )
 }
