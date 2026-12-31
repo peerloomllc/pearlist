@@ -4,7 +4,7 @@
 // WebView camera permission for the in-WebView QR scanner.
 
 import { useEffect, useRef, useState } from 'react'
-import { View, Platform, Share, StatusBar, BackHandler, AppState, PermissionsAndroid, Appearance } from 'react-native'
+import { View, Platform, Share, StatusBar, BackHandler, AppState, PermissionsAndroid, Appearance, PixelRatio, useWindowDimensions } from 'react-native'
 import { WebView } from 'react-native-webview'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Worklet } from 'react-native-bare-kit'
@@ -682,6 +682,11 @@ const onShouldStartLoad = (req: any) => {
   return false
 }
 
+// The phone's text size, from 100 to 140 percent (DESIGN-RULES.md). Android scales the
+// text with textZoom, iPhone with -webkit-text-size-adjust.
+const MAX_TEXT = 1.4
+const textPercent = (fontScale: number) => Math.round(Math.min(Math.max(fontScale, 1), MAX_TEXT) * 100)
+
 // --- UI html ---------------------------------------------------------------
 function buildHtml (jsBundle: string, screenshotScene?: number | null) {
   const platform = JSON.stringify(Platform.OS)
@@ -691,7 +696,7 @@ function buildHtml (jsBundle: string, screenshotScene?: number | null) {
   // under connect-src: photos shared into the app are read that way (ShareSheet).
   const nonce = uuid.v4()
   const csp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src data:; base-uri 'none'; form-action 'none'`
-  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><meta http-equiv="Content-Security-Policy" content="${csp}" /><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" /><style>html,body,#root{height:100%;margin:0;padding:0;background:#0d0d0d}body{-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}</style><script nonce="${nonce}">window.__pearPlatform=${platform};window.__pearDebug=${debug};${shot}</script></head><body><div id="root"></div><script nonce="${nonce}">${jsBundle}</script></body></html>`
+  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><meta http-equiv="Content-Security-Policy" content="${csp}" /><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" /><style>:root{--text-scale:${textPercent(PixelRatio.getFontScale()) / 100}}html,body,#root{height:100%;margin:0;padding:0;background:#0d0d0d}body{-webkit-text-size-adjust:${Platform.OS === 'ios' ? textPercent(PixelRatio.getFontScale()) : 100}%;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}</style><script nonce="${nonce}">window.__pearPlatform=${platform};window.__pearDebug=${debug};${shot}</script></head><body><div id="root"></div><script nonce="${nonce}">${jsBundle}</script></body></html>`
 }
 async function loadUiHtml (screenshotScene?: number | null) {
   const asset = Asset.fromModule(require('../assets/app-ui.bundle'))
@@ -716,6 +721,11 @@ export default function Shell () {
   // picker), cleared by the resume it causes. See the WebView recovery effect.
   const osUiActive = useRef(false)
   const insets = useSafeAreaInsets()
+  const textSize = textPercent(useWindowDimensions().fontScale)
+  useEffect(() => {
+    if (!webViewLoaded.current) return
+    webViewRef.current?.injectJavaScript(`document.documentElement.style.setProperty('--text-scale',${textSize / 100});${Platform.OS === 'ios' ? `document.body.style.webkitTextSizeAdjust='${textSize}%';` : ''}true;`)
+  }, [textSize])
 
   useEffect(() => { _webViewRef = webViewRef })
 
@@ -1254,6 +1264,7 @@ export default function Shell () {
         source={{ html, baseUrl: PAGE_URL }}
         onShouldStartLoadWithRequest={onShouldStartLoad}
         setSupportMultipleWindows={false}
+        textZoom={textSize}
         onMessage={onMessage}
         onLoad={onLoad}
         // The other half of BOTH recoveries above (resume-freeze and boot

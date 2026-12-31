@@ -69,7 +69,7 @@ test('the no-space screen keeps the app around it', () => {
 test('the no-space screen offers nothing that needs a space', () => {
   const src = app()
   const empty = src.indexOf('You are not in a space yet')
-  const branch = src.slice(src.lastIndexOf('!activeSpace ? (', empty), empty + 1200)
+  const branch = src.slice(src.lastIndexOf('!activeSpace ? (', empty), src.indexOf('\n        ) : (', empty))
   // A composer that cannot add a list, a members bar with no members and an invite
   // button with nothing to invite to are all worse than absent: each one is a control
   // that reports a failure the user cannot act on.
