@@ -460,10 +460,11 @@ function useShownArea () {
     const vv = window.visualViewport
     if (!vv) return
     // Zoomed in, the part shown is smaller too: that is no keyboard.
-    const fit = () => { if (!zoomed()) setArea(document.documentElement.clientHeight - vv.height > 100 ? { top: vv.offsetTop, height: vv.height } : null) }
+    const fit = () => { if (!zoomed()) setArea(document.documentElement.clientHeight - vv.height > 100 ? { top: vv.offsetTop, pageTop: vv.pageTop, height: vv.height } : null) }
     vv.addEventListener('resize', fit)
     vv.addEventListener('scroll', fit)
-    return () => { vv.removeEventListener('resize', fit); vv.removeEventListener('scroll', fit) }
+    window.addEventListener('scroll', fit)
+    return () => { vv.removeEventListener('resize', fit); vv.removeEventListener('scroll', fit); window.removeEventListener('scroll', fit) }
   }, [])
   return area
 }
@@ -2818,7 +2819,7 @@ export default function App ({ onStartedOver }) {
   // Null where the page itself gets smaller, as on older Android. A margin, because with a
   // position TalkBack loses the places of a panel's buttons.
   const shownArea = useShownArea()
-  const fitted = shownArea && openListId !== null ? { height: shownArea.height, margin: `${shownArea.top}px auto 0` } : null
+  const fitted = shownArea && openListId !== null ? { height: shownArea.height, margin: `${shownArea.pageTop}px auto 0` } : null
   const listsScrollRef = useRef(null)
   const recategorizeItem = useCallback((itemId, aisle) => {
     if (!gid || !openListId) return
@@ -3717,7 +3718,7 @@ export default function App ({ onStartedOver }) {
               Start from a saved list
             </button>
           ) : null}
-          <ComposerBar inputRef={listComposer} value={listDraft} onChange={setListDraft} onSubmit={beginAddList} placeholder='Add a list' disabled={!!syncTrouble(syncStatus)} />
+          <ComposerBar inputRef={listComposer} value={listDraft} onChange={setListDraft} onSubmit={beginAddList} placeholder='Add a list' disabled={!!syncTrouble(syncStatus)} overBar />
         </>
         )
       )}
@@ -4894,9 +4895,10 @@ function SuggestionBar ({ items, onPick }) {
 // `into` is the group a header "+" aimed at: { label, onClear }. It shows as a
 // dismissible chip above the input, so the composer says where the next item is
 // going and the user can back out without adding anything.
-function ComposerBar ({ value, onChange, onSubmit, placeholder, inputRef, disabled, into }) {
+// `overBar`: the bottom bar is right below and already leaves room for the home indicator.
+function ComposerBar ({ value, onChange, onSubmit, placeholder, inputRef, disabled, into, overBar }) {
   return (
-    <div style={{ position: 'sticky', bottom: 0, padding: `${sp.sm}px ${sp.base}px calc(var(--pear-safe-bottom) + ${sp.sm}px)`, background: c.surface.base }}>
+    <div style={{ position: 'sticky', bottom: 0, padding: `${sp.sm}px ${sp.base}px calc(${overBar ? '0px' : 'var(--pear-safe-bottom)'} + ${sp.sm}px)`, background: c.surface.base }}>
       {into ? (
         <button onClick={into.onClear} aria-label={`Stop adding to ${into.label}`} style={{ display: 'flex', alignItems: 'center', margin: `-${sp.sm}px 0 0`, padding: 0, background: 'none', border: 'none', cursor: 'pointer' }}>
           <span style={{ display: 'flex', alignItems: 'center', gap: sp.xs, padding: '3px 8px', background: c.surface.input, color: c.text.secondary, border: `1px solid ${c.edge}`, borderRadius: r.full, fontSize: 12 }}>
