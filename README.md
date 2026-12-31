@@ -57,7 +57,7 @@ correctly, cost several seconds each and needed a 0.8 GB download. The matcher
 measured better on its own. See DECISIONS.md.
 
 ### Pairing
-You join a space via a one-time invite link or QR code. The link encodes the cryptographic address of the space - there's no server involved. After joining, every device in the space remembers every other one and can sync directly.
+You join a space with an invite link or QR code. The link holds the keys of the space and does not expire. Anyone who has the link can join, so share it only with people you trust. After joining, every device in the space remembers every other one and can sync directly.
 
 ---
 
