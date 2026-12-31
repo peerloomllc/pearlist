@@ -18,7 +18,7 @@
         "applinks:peerloomllc.com"
       ],
       "infoPlist": {
-        "NSCameraUsageDescription": "Used to scan space invite QR codes.",
+        "NSCameraUsageDescription": "To scan invite codes and to take photos for your lists, notes and profile.",
         "NSLocalNetworkUsageDescription": "PearList connects directly to your peers' devices on your Wi-Fi to sync lists peer-to-peer.",
         "NSBonjourServices": [
           "_hyperswarm._udp",
