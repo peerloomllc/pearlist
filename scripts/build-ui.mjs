@@ -6,6 +6,7 @@
 
 import { build } from 'esbuild'
 import { readFileSync, writeFileSync } from 'node:fs'
+import { licenses } from './licenses.mjs'
 
 // The version the Settings screen shows comes from app.json, the same field that
 // becomes the Android versionName and the iOS marketing version. Baked in here so
@@ -18,7 +19,7 @@ await build({
   bundle: true,
   format: 'iife',
   jsx: 'automatic',
-  define: { 'process.env.NODE_ENV': '"production"', __APP_VERSION__: JSON.stringify(APP_VERSION) },
+  define: { 'process.env.NODE_ENV': '"production"', __APP_VERSION__: JSON.stringify(APP_VERSION), __LICENSES__: JSON.stringify(licenses()) },
   outfile: 'assets/app-ui.bundle',
   legalComments: 'none',
 })
