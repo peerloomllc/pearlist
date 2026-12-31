@@ -68,6 +68,9 @@ const NOTIF_KEY = 'pearlist:notifications'
 let _notifEnabled = false
 let _notifSetExplicitly = false
 let _notifLoadPromise: Promise<boolean> | null = null
+// _notifEnabled is what the person chose. The switch is only on while the phone allows
+// notifications too, so it comes back by itself when they are allowed again.
+const notifActive = async () => _notifEnabled && (await Notifications.getPermissionsAsync()).status === 'granted'
 async function loadNotifEnabled () {
   if (_notifLoadPromise) return _notifLoadPromise
   _notifLoadPromise = (async () => {
@@ -75,15 +78,13 @@ async function loadNotifEnabled () {
     try { stored = await AsyncStorage.getItem(NOTIF_KEY) } catch { stored = null }
     if (_notifSetExplicitly) return _notifEnabled
     if (stored === null) {
-      // On by default: on first run request the OS permission and enable if
-      // granted. Persist the result so a later explicit toggle-off is honored and
-      // we never re-prompt on our own.
+      // On by default: on first run request the OS permission. Persist the choice so
+      // a later explicit toggle-off is honored and we never re-prompt on our own.
       try {
         await ensureNotifPermission()
-        const granted = (await Notifications.getPermissionsAsync()).status === 'granted'
         if (_notifSetExplicitly) return _notifEnabled
-        _notifEnabled = granted
-        await AsyncStorage.setItem(NOTIF_KEY, _notifEnabled ? '1' : '0')
+        _notifEnabled = true
+        await AsyncStorage.setItem(NOTIF_KEY, '1')
       } catch { if (!_notifSetExplicitly) _notifEnabled = false }
     } else {
       _notifEnabled = stored === '1'
@@ -714,7 +715,7 @@ export default function Shell () {
   const [html, setHtml] = useState<string | null>(null)
   const [statusBarStyle, setStatusBarStyle] = useState<'light-content' | 'dark-content'>('light-content')
   const webViewLoaded = useRef(false)
-  const pendingDeeplink = useRef<string | null>(null)
+  const pendingDeeplink = useRef<{ url: string, start: boolean } | null>(null)
   const pendingNotifNav = useRef<any>(null) // notification-tap target, buffered until the WebView mounts
   const canBackRef = useRef(false) // set by shell:navState; drives the back button
   // Set immediately before we hand off to an OS screen (share sheet, file
@@ -816,6 +817,7 @@ export default function Shell () {
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active' || state === 'background') refreshReminders()
+      if (state === 'active') emitEvent('shell:active')
     })
     // A reminder someone ELSE sets on my chore arrives as a synced row, and there
     // is no applied-change event to hang off, so a slow poll is what makes it land
@@ -839,11 +841,12 @@ export default function Shell () {
   // Deep-link invite delivery. Kept until the UI says it was answered
   // (shell:inviteDone): a WebView reload in between asks again.
   useEffect(() => {
-    const deliver = (url: string) => {
-      pendingDeeplink.current = url
-      if (webViewLoaded.current) emitEvent('deeplink:invite', { url })
+    const deliver = (url: string, start = false) => {
+      pendingDeeplink.current = { url, start }
+      if (webViewLoaded.current) emitEvent('deeplink:invite', { url, start })
     }
-    Linking.getInitialURL().then((url) => { if (url && INVITE_RE.test(url)) deliver(url) })
+    // `start`: Android may hand this one over again later, see the UI.
+    Linking.getInitialURL().then((url) => { if (url && INVITE_RE.test(url)) deliver(url, Platform.OS === 'android') })
     const sub = Linking.addEventListener('url', ({ url }) => { if (INVITE_RE.test(url)) deliver(url) })
     return () => sub.remove()
   }, [])
@@ -1055,20 +1058,19 @@ export default function Shell () {
         }
         case 'shell:notifications:get': {
           if (_notifLoadPromise) await _notifLoadPromise.catch(() => {})
-          return reply(id, { enabled: _notifEnabled })
+          return reply(id, { enabled: await notifActive() })
         }
         case 'shell:notifications:set': {
           _notifSetExplicitly = true
           const enabled = !!args?.enabled
           if (enabled) await ensureNotifPermission()
-          // Reflect the actual OS permission: if the user declined, stay off.
-          const granted = enabled ? (await Notifications.getPermissionsAsync()).status === 'granted' : false
-          _notifEnabled = enabled && granted
+          _notifEnabled = enabled
           await AsyncStorage.setItem(NOTIF_KEY, _notifEnabled ? '1' : '0')
           // The master toggle gates the daily reminder too, so turning it off must
           // cancel a scheduled one rather than leave it to fire from the OS.
           refreshReminders()
-          return reply(id, { enabled: _notifEnabled, permissionDenied: enabled && !granted })
+          const active = await notifActive()
+          return reply(id, { enabled: active, permissionDenied: enabled && !active })
         }
         case 'shell:reminder:get': {
           return reply(id, await loadReminderPref())
@@ -1084,9 +1086,9 @@ export default function Shell () {
           if (pref.enabled && _notifEnabled) await ensureNotifPermission()
           await AsyncStorage.setItem(REMINDER_KEY, JSON.stringify(pref))
           await refreshDailyReminder()
-          // Report what actually happened: enabled but not notifEnabled means the
+          // Report what actually happened: enabled but not notificationsEnabled means the
           // OS permission was declined, and the UI says so rather than lying.
-          return reply(id, { ...pref, notificationsEnabled: _notifEnabled })
+          return reply(id, { ...pref, notificationsEnabled: await notifActive() })
         }
         case 'shell:theme:set': {
           const t = args?.theme
@@ -1238,7 +1240,7 @@ export default function Shell () {
     excludePageFromBackup()
     injectInsets()
     if (pendingDeeplink.current) {
-      emitEvent('deeplink:invite', { url: pendingDeeplink.current })
+      emitEvent('deeplink:invite', pendingDeeplink.current)
     }
     if (pendingNotifNav.current) {
       emitEvent('notify:open', pendingNotifNav.current)

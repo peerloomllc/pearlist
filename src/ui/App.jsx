@@ -27,7 +27,7 @@ import { itemPresets, dailyPresets, describeWhen, stepDays, stepMinutes, default
 import { nextOccurrence, scheduleOf } from '../repeatTime.js'
 import { groupByReminder } from '../reminderGroups.js'
 import { whatsNew, boldParts } from './whatsNew.js'
-import { inviteName } from '../shownText.js'
+import { inviteName, inviteSpace } from '../shownText.js'
 import { findInvite } from '../invite.js'
 import { typedQty } from '../typedQty.js'
 import RELEASE_NOTES from '../../whats-new.json'
@@ -39,6 +39,8 @@ import { ShareNetwork, Trash, Link, CaretRight, CaretLeft, CaretDown, X, Check, 
 // drift from the shipped one. The typeof guard keeps a bundler that does not
 // define it from crashing the whole UI on an undefined global.
 const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev'
+// [{ license, texts: [{ packages, text }] }], also from the build (scripts/licenses.mjs).
+const LICENSES = typeof __LICENSES__ === 'object' ? __LICENSES__ : []
 // Suite donation config (shared across PeerLoom apps). See the canonical spec at
 // peerloomllc/patterns/btc-donation-sheet.md; constants are identical everywhere.
 const LIGHTNING_ADDRESS = 'peerloomllc@strike.me'
@@ -2615,12 +2617,30 @@ export default function App ({ onStartedOver }) {
   // Nothing happens until the person agrees (JoinQuestion). The shell keeps the link
   // until it is answered, so a WebView reload asks again instead of losing it.
   const [inviteLink, setInviteLink] = useState(null)
-  useEffect(() => on('deeplink:invite', ({ url }) => {
-    if (findInvite(url)) { setViewPhoto(null); setInviteLink(url); return }
+  // Brought back from the recent apps, Android hands over the link of the first start
+  // once more. That one must not move you out of the space you used last.
+  const oldLink = useRef(false)
+  useEffect(() => on('deeplink:invite', ({ url, start }) => {
+    const key = findInvite(url)
+    if (key) {
+      const linkTo = inviteSpace(key)
+      oldLink.current = !!start && BOOT_PLACE.linkTo === linkTo
+      if (start) savePlace({ linkTo })
+      setViewPhoto(null); setInviteLink(url); return
+    }
     call('shell:inviteDone', {}).catch(() => {})
     notify('Could not join', 'That does not look like an invite link.')
   }), [])
-  const joinQuestion = inviteLink
+  // A link to a space this phone is already in opens that space, once the spaces are
+  // known. One that would not open still asks: joining again tries it once more.
+  const known = inviteLink && spaces.find((s) => s.available !== false && s.groupId === inviteSpace(findInvite(inviteLink)))
+  useEffect(() => {
+    if (!known || phase !== 'home') return
+    call('shell:inviteDone', {}).catch(() => {})
+    setInviteLink(null)
+    if (!oldLink.current && known.groupId !== activeSpaceId) { setActiveSpaceId(known.groupId); setOpenListId(null); setSheet(null); setView(null) }
+  }, [known, phase, activeSpaceId])
+  const joinQuestion = inviteLink && !known && phase !== 'loading'
     ? <JoinQuestion key={inviteLink} name={inviteName(findInvite(inviteLink))}
         onAnswer={() => call('shell:inviteDone', {}).catch(() => {})} onClose={() => setInviteLink(null)}
         onJoin={() => joinSpace(inviteLink).catch((e) => fail('Could not join', e))} />
@@ -2798,7 +2818,7 @@ export default function App ({ onStartedOver }) {
   // Null where the page itself gets smaller, as on older Android. A margin, because with a
   // position TalkBack loses the places of a panel's buttons.
   const shownArea = useShownArea()
-  const fitted = shownArea && openListId !== null && !isNoteList ? { height: shownArea.height, margin: `${shownArea.top}px auto 0` } : null
+  const fitted = shownArea && openListId !== null ? { height: shownArea.height, margin: `${shownArea.top}px auto 0` } : null
   const listsScrollRef = useRef(null)
   const recategorizeItem = useCallback((itemId, aisle) => {
     if (!gid || !openListId) return
@@ -4784,6 +4804,26 @@ function NoteEditor ({ rows, onSave }) {
     return () => document.removeEventListener('visibilitychange', onHide)
   }, [])
 
+  // When the keyboard makes the box smaller, the line with the cursor stays in view. A
+  // text box does not tell where its cursor is, so a hidden copy of the text up to it does.
+  useEffect(() => {
+    const box = boxRef.current
+    const watch = new ResizeObserver(() => {
+      if (document.activeElement !== box) return
+      const copy = document.createElement('div')
+      copy.style.cssText = `${box.style.cssText};position:absolute;top:0;left:0;right:0;visibility:hidden;white-space:pre-wrap;overflow-wrap:anywhere`
+      copy.textContent = box.value.slice(0, box.selectionEnd)
+      const cursor = copy.appendChild(document.createElement('span'))
+      cursor.textContent = '\u200b'
+      box.after(copy)
+      const bottom = cursor.offsetTop + cursor.offsetHeight + sp.base
+      copy.remove()
+      if (bottom > box.scrollTop + box.clientHeight) box.scrollTop = bottom - box.clientHeight
+    })
+    watch.observe(box)
+    return () => watch.disconnect()
+  }, [])
+
   const onChange = (v) => {
     textRef.current = v
     dirtyRef.current = true
@@ -5573,7 +5613,12 @@ function ProfileView ({ profile, theme, onTheme, autoCollapse, onAutoCollapse, s
   const [bgSyncSupported, setBgSyncSupported] = useState(false)
   const [bgSyncLimited, setBgSyncLimited] = useState(false) // Android 15 and newer stop it after 6 hours
   useEffect(() => { setName(profile?.displayName || '') }, [profile])
-  useEffect(() => { call('shell:notifications:get', {}).then((r) => setNotif(!!r?.enabled)).catch(() => {}) }, [])
+  // Again when coming back to the app: the phone's own settings can have changed.
+  useEffect(() => {
+    const load = () => { call('shell:notifications:get', {}).then((r) => setNotif(!!r?.enabled)).catch(() => {}) }
+    load()
+    return on('shell:active', load)
+  }, [])
   useEffect(() => { call('shell:bgsync:get', {}).then((r) => { setBgSyncSupported(!!r?.supported); setBgSyncLimited(!!r?.limited); setBgSync(!!r?.enabled) }).catch(() => {}) }, [])
   async function toggleNotif (v) {
     try {
@@ -5855,9 +5900,38 @@ function ProfileView ({ profile, theme, onTheme, autoCollapse, onAutoCollapse, s
   )
 }
 
+// The packages in the app with the full text of their licenses, one row per license.
+function LicensesSheet ({ open, onClose }) {
+  const [shown, setShown] = useState(null)
+  useEffect(() => { if (!open) setShown(null) }, [open])
+  return (
+    <BottomSheet open={open} onClose={onClose} title='Open source licenses'>
+      {LICENSES.map(({ license, texts }) => {
+        const isOpen = shown === license
+        return (
+          <div key={license} style={{ borderTop: `1px solid ${c.border}` }}>
+            <button onClick={() => setShown(isOpen ? null : license)} aria-expanded={isOpen} style={{ width: '100%', display: 'flex', alignItems: 'center', gap: sp.sm, padding: `${sp.md}px 0`, background: 'none', border: 'none', cursor: 'pointer', color: c.text.primary, fontSize: 16, fontFamily: FONT, textAlign: 'left' }}>
+              <span style={{ flex: 1 }}>{license}</span>
+              <span style={{ color: c.text.secondary, fontSize: 14 }}>{texts.reduce((n, t) => n + t.packages.length, 0)}</span>
+              <CaretRight size={18} color={c.text.muted} style={{ flexShrink: 0, transition: 'transform 0.3s', transform: isOpen ? 'rotate(90deg)' : 'none' }} />
+            </button>
+            {isOpen ? texts.map((t) => (
+              <div key={t.packages[0]} style={{ color: c.text.secondary, fontSize: 13, fontWeight: 300, lineHeight: 1.5, whiteSpace: 'pre-line', overflowWrap: 'anywhere', paddingBottom: sp.lg }}>
+                <div style={{ color: c.text.primary, paddingBottom: sp.sm }}>{t.packages.join('\n')}</div>
+                {t.text}
+              </div>
+            )) : null}
+          </div>
+        )
+      })}
+    </BottomSheet>
+  )
+}
+
 function AboutView ({ onWallet }) {
   const [section, setSection] = useState(null)
   const [allNotes, setAllNotes] = useState(false)
+  const [licenses, setLicenses] = useState(false)
   const toggle = (id) => setSection((s) => s === id ? null : id)
   // BTC is a chooser, not an auto-fire: always open the sheet, passing whether a
   // Lightning wallet is installed so it can offer the one-tap hand-off. On iOS the
@@ -5907,10 +5981,16 @@ function AboutView ({ onWallet }) {
         </div>
       </Collapsible>
 
+      <button onClick={() => setLicenses(true)} style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: sp.base, background: c.surface.elevated, border: 'none', borderRadius: r.lg, cursor: 'pointer', color: c.text.primary, fontSize: 16, fontWeight: 400, fontFamily: FONT }}>
+        Open source licenses
+        <CaretRight size={18} color={c.text.muted} style={{ flexShrink: 0 }} />
+      </button>
+
       <p style={{ textAlign: 'center', color: c.text.muted, fontSize: 13, marginTop: sp.lg }}>
         v{APP_VERSION} · <button onClick={() => setAllNotes(true)} style={{ background: 'none', border: 'none', padding: '8px 4px', color: c.primary, fontSize: 13, fontFamily: FONT, cursor: 'pointer' }}>What's new</button>
       </p>
       {allNotes ? <WhatsNewModal all onClose={() => setAllNotes(false)} /> : null}
+      <LicensesSheet open={licenses} onClose={() => setLicenses(false)} />
     </FullScreen>
   )
 }

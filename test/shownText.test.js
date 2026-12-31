@@ -11,7 +11,7 @@ const { createGroupEngine, defaultEncodeInvite } = require('@peerloom/core/engin
 const { signValue } = require('@peerloom/core/records')
 const { applyListOp } = require('../src/listWire')
 const listMethods = require('../src/listMethods')
-const { shownText, shownItem, shownList, memberName, inviteName, UNREADABLE, TEXT_MAX, NAME_MAX, PERSON_MAX } = require('../src/shownText')
+const { shownText, shownItem, shownList, memberName, inviteName, inviteSpace, UNREADABLE, TEXT_MAX, NAME_MAX, PERSON_MAX } = require('../src/shownText')
 const { tmpDir, cleanupTmpDirs } = require('./helpers/tmpdir')
 after(cleanupTmpDirs)
 
@@ -48,6 +48,8 @@ test('the name in an invite', () => {
   assert.equal(inviteName(inv('Groceries')), 'Groceries')
   assert.equal(inviteName(inv('Épicerie 🍐')), 'Épicerie 🍐')
   assert.equal(inviteName(inv('a\n\n  b')), 'a b')
+  assert.equal(inviteSpace(inv('Groceries')), JSON.parse(Buffer.from(inv('Groceries'), 'base64url')).groupId)
+  assert.equal(inviteSpace('no invite'), undefined)
   assert.equal(inviteName(inv('x'.repeat(500))).length, 60)
   for (const v of [undefined, ...ODD]) assert.equal(inviteName(inv(v)), '')
   for (const v of ['', 'not an invite', '%%%']) assert.equal(inviteName(v), '')

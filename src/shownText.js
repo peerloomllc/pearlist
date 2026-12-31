@@ -31,12 +31,17 @@ function shownList (row) {
 
 function memberName (row) { return shownText(row && row.displayName, PERSON_MAX) || 'Member' }
 
-// The space name inside an invite, for the question before joining, or ''.
-function inviteName (inviteKey) {
+function readInvite (inviteKey) {
   try {
     const bytes = Uint8Array.from(atob(inviteKey.replace(/-/g, '+').replace(/_/g, '/')), (ch) => ch.charCodeAt(0))
-    return shownText(JSON.parse(new TextDecoder().decode(bytes)).name, 60).replace(/\s+/g, ' ').trim()
-  } catch { return '' }
+    return JSON.parse(new TextDecoder().decode(bytes))
+  } catch { return {} }
 }
 
-module.exports = { shownText, shownItem, shownList, memberName, inviteName, UNREADABLE, NAME_MAX, PERSON_MAX, TEXT_MAX }
+// The space name inside an invite, for the question before joining, or ''.
+function inviteName (inviteKey) { return shownText(readInvite(inviteKey).name, 60).replace(/\s+/g, ' ').trim() }
+
+// The groupId of the space an invite leads to, or undefined.
+function inviteSpace (inviteKey) { return readInvite(inviteKey).groupId }
+
+module.exports = { shownText, shownItem, shownList, memberName, inviteName, inviteSpace, UNREADABLE, NAME_MAX, PERSON_MAX, TEXT_MAX }
