@@ -26,7 +26,7 @@ XCODE_SCHEME="${XCODE_SCHEME:-$APP_NAME}"
 
 OUT_DIR="${OUT_DIR:-$REPO_ROOT/metadata/ios/screenshots}"
 SCENES=(1 2 3 4 5 6)
-APPEARANCES=(light)
+APPEARANCES=(dark)
 
 # Devices from IOS_SCREENSHOT_DEVICES (space-separated "DeviceName|DeviceType"
 # pairs, set in scripts/app.conf). iPhone 17 Pro Max = 6.9" App Store size.

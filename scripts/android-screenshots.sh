@@ -26,7 +26,7 @@ APK_PATH="${APK_PATH:-$REPO_ROOT/android/app/build/outputs/apk/release/app-relea
 
 OUT_DIR="${OUT_DIR:-$REPO_ROOT/metadata/android/screenshots}"
 SCENES=(1 2 3 4 5 6)
-APPEARANCES=(light)
+APPEARANCES=(dark)
 
 # AVDs from ANDROID_SCREENSHOT_AVDS (space-separated, set in scripts/app.conf)
 # or fall back to a single phone. Play Store requires at least one phone.

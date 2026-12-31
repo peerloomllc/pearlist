@@ -8,14 +8,14 @@
 // that global), PearList's UI imports a bound `call` from ipc.js. So the swap
 // lives in ipc.js: when a scene is set, ipc.js uses screenshotCall below instead
 // of the real bridge, and installScreenshotEnv() freezes the clock, forces the
-// dark theme, and marks the guided tour as seen so nothing overlays the frame.
+// dark theme and marks the guided tour as seen so nothing overlays the frame.
 //
 // Scenes (all render against one deterministic household, "Family"):
-//   1  Lists overview of the Family space (Groceries, Chores, Weekend Trip)
-//   2  Groceries list detail (checked items, quantities, assignees, a note)
-//   3  Chores list detail used as a chore board (items assigned to people)
-//   4  Invite sheet (QR + share) for the Family space
-//   5  Members sheet (the household roster)
+//   1  Lists overview: cards with colors, labels and a note with a photo
+//   2  Groceries: sorted into aisles, quantities, a photo, checked items
+//   3  Chores used as a chore board (people assigned, one chore for two)
+//   4  A note with a photo
+//   5  Invite sheet (QR + share) for the Family space
 //   6  Space switcher (Family + Party Crew - one app, many private groups)
 
 const FROZEN_MS = new Date('2026-07-06T09:41:00').getTime()
@@ -54,44 +54,70 @@ const MEMBERS = {
   ],
 }
 
+// Drawn here, so no photo of anybody ships with the app.
+const svg = (body) => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>${body}</svg>`)
+const PHOTOS = {
+  lake: svg("<defs><linearGradient id='s' x2='0' y2='1'><stop stop-color='#2b4a7a'/><stop offset='.6' stop-color='#e58f5c'/><stop offset='1' stop-color='#f7d08a'/></linearGradient><linearGradient id='w' x2='0' y2='1'><stop stop-color='#e9a76c'/><stop offset='1' stop-color='#1d3557'/></linearGradient></defs><rect width='100' height='58' fill='url(#s)'/><circle cx='66' cy='46' r='8' fill='#fff1c9'/><path d='M0 58 20 32l14 16 16-24 22 30 12-12 16 16z' fill='#3b3a5a'/><path d='M0 58 14 46l16 10 20-14 26 16h24z' fill='#24263f'/><rect y='58' width='100' height='42' fill='url(#w)'/><path d='M58 62h16M54 68h24M60 75h13M56 83h20' stroke='#fff1c9' stroke-width='1.6' opacity='.7'/><path d='m6 78 5-34 5 34zM16 84l6-42 6 42z' fill='#10251d'/><path d='M36 86h22l-4 6H40z' fill='#7a2f22'/>"),
+  oil: svg("<rect width='100' height='100' fill='#d9c7a8'/><rect y='70' width='100' height='30' fill='#a57f52'/><path d='M43 12h14v18q11 6 11 18v38q0 4-4 4H36q-4 0-4-4V48q0-12 11-18z' fill='#5f7d2a'/><rect x='42' y='8' width='16' height='10' rx='2' fill='#2b2b2b'/><rect x='34' y='52' width='32' height='26' fill='#f6efdc'/><path d='M50 56q9 6 0 17-9-11 0-17z' fill='#6d8f34'/><path d='M38 48q-2 14 0 36' stroke='#fff' stroke-width='2' opacity='.35' fill='none'/>"),
+}
+
 const LISTS = {
   fam: [
-    { id: 'groceries', name: 'Groceries', assignee: null },
-    { id: 'chores', name: 'Chores', assignee: LUKE },
-    { id: 'trip', name: 'Weekend Trip', assignee: null },
+    { id: 'groceries', name: 'Groceries', kind: 'grocery', color: 'green', labels: ['Home'], assignee: null },
+    { id: 'lake', name: 'Lake weekend', kind: 'note', color: 'blue', labels: ['Trips'], assignee: null, photos: [{ hash: 'lake' }] },
+    { id: 'chores', name: 'Chores', kind: 'chore', color: 'yellow', labels: ['Home'], assignee: null },
+    { id: 'packing', name: 'Packing', kind: 'todo', color: 'orange', labels: ['Trips'], assignee: null },
+    { id: 'hardware', name: 'Hardware store', kind: 'grocery', labels: ['Home'], assignee: HAL },
+    { id: 'gifts', name: 'Gift ideas', kind: 'list', color: 'purple', labels: [], assignee: null },
   ],
   party: [
-    { id: 'supplies', name: 'Supplies', assignee: JORDAN },
+    { id: 'supplies', name: 'Supplies', kind: 'grocery', labels: [], assignee: JORDAN },
   ],
 }
 
 // listId -> items (insertion order is display order).
+const item = (listId) => ([text, more], i) => ({ id: listId + i, listId, text, qty: 1, checked: false, assignee: null, createdAt: FROZEN_MS + i, ...more })
 const ITEMS = {
   groceries: [
-    { id: 'g1', listId: 'groceries', text: 'Oat milk', qty: 2, checked: false, assignee: null },
-    { id: 'g2', listId: 'groceries', text: 'Sourdough bread', qty: 1, checked: false, assignee: null },
-    { id: 'g3', listId: 'groceries', text: 'Coffee beans', qty: 1, checked: true, assignee: null },
-    { id: 'g4', listId: 'groceries', text: 'Spinach', qty: 1, checked: false, assignee: HAL },
-    { id: 'g5', listId: 'groceries', text: 'Bananas', qty: 6, checked: false, assignee: null },
-    { id: 'g6', listId: 'groceries', text: 'Olive oil', qty: 1, checked: true, assignee: null },
-    { id: 'g7', listId: 'groceries', text: 'Cherry tomatoes', qty: 1, checked: false, assignee: LUKE, note: 'for the salad' },
-  ],
+    ['Bananas', { category: 'Produce', qty: 6 }],
+    ['Cherry tomatoes', { category: 'Produce', assignee: LUKE, note: 'For the salad' }],
+    ['Spinach', { category: 'Produce', checked: true }],
+    ['Oat milk', { category: 'Dairy & Eggs', qty: 2 }],
+    ['Eggs', { category: 'Dairy & Eggs', qty: 12 }],
+    ['Sourdough bread', { category: 'Bakery' }],
+    ['Olive oil', { category: 'Pantry', note: 'The green bottle', photo: { hash: 'oil' } }],
+    ['Coffee beans', { category: 'Pantry', assignee: HAL }],
+    ['Peanut butter', { category: 'Pantry', checked: true }],
+    ['Dish soap', { category: 'Household' }],
+  ].map(item('groceries')),
   chores: [
-    { id: 'c1', listId: 'chores', text: 'Water the plants', qty: 1, checked: false, assignee: LUKE },
-    { id: 'c2', listId: 'chores', text: 'Take out the recycling', qty: 1, checked: true, assignee: null },
-    { id: 'c3', listId: 'chores', text: 'Vacuum the living room', qty: 1, checked: false, assignee: HAL },
-    { id: 'c4', listId: 'chores', text: 'Load the dishwasher', qty: 1, checked: true, assignee: null },
-  ],
-  trip: [
-    { id: 't1', listId: 'trip', text: 'Sunscreen', qty: 1, checked: false, assignee: null },
-    { id: 't2', listId: 'trip', text: 'Phone charger', qty: 1, checked: false, assignee: null },
-    { id: 't3', listId: 'trip', text: 'Snacks', qty: 3, checked: false, assignee: null },
-  ],
-  supplies: [
-    { id: 's1', listId: 'supplies', text: 'Cups + plates', qty: 1, checked: false, assignee: null },
-    { id: 's2', listId: 'supplies', text: 'Ice', qty: 3, checked: false, assignee: null },
-    { id: 's3', listId: 'supplies', text: 'Playlist', qty: 1, checked: true, assignee: RILEY },
-  ],
+    ['Water the plants', { assignee: LUKE }],
+    ['Vacuum the living room', { assignee: HAL }],
+    ['Tidy your room', { crewRows: [{ assignee: HAL, checked: true }, { assignee: LUKE, checked: false }], crewDone: 1 }],
+    ['Take out the recycling', { assignee: SELF, note: 'Pickup is on Tuesday' }],
+    ['Clean the fish tank', { assignee: LUKE }],
+    ['Fold the laundry', {}],
+    ['Load the dishwasher', { checked: true, assignee: SELF }],
+    ['Feed the cat', { checked: true, assignee: HAL }],
+  ].map(item('chores')),
+  lake: [
+    'We leave Friday at 4 pm', 'Cabin 12, the key is under the bench', '', 'Bring:', '- Swimsuits and towels', '- The board games', '- Food for two evenings', '', 'Boat rental: opens at 9, two hours are enough', '', 'Luke wants to see the sunset from the dock',
+  ].map((text, i) => item('lake')([text], i)),
+  packing: [['Sunscreen'], ['Phone chargers'], ['Rain jackets', { checked: true }], ['First aid kit']].map(item('packing')),
+  hardware: [['Light bulbs', { qty: 4 }], ['Picture hooks']].map(item('hardware')),
+  gifts: [['Telescope'], ['Concert tickets'], ['A good knife']].map(item('gifts')),
+  supplies: [['Cups and plates'], ['Ice', { qty: 3 }], ['Lemonade', { qty: 6 }]].map(item('supplies')),
+}
+
+// What the cards on the Lists page show (list:previews in src/listMethods.js).
+const preview = (l) => {
+  const rows = ITEMS[l.id] || []
+  return {
+    open: rows.filter((it) => !it.checked).length,
+    total: rows.length,
+    lines: [...rows.filter((it) => !it.checked), ...rows.filter((it) => it.checked)].slice(0, 8).map(({ text, checked }) => ({ text, checked })),
+    photos: (l.photos || []).map((photo) => ({ id: photo.hash, listId: l.id, photo, note: true })),
+  }
 }
 
 // Per-scene routing the UI applies after boot (see App.jsx). openList is matched
@@ -100,8 +126,8 @@ const ROUTES = {
   1: {},
   2: { openList: 'Groceries' },
   3: { openList: 'Chores' },
-  4: { sheet: 'invite' },
-  5: { sheet: 'members' },
+  4: { openList: 'Lake weekend' },
+  5: { sheet: 'invite' },
   6: { sheet: 'spaces' },
 }
 
@@ -120,6 +146,12 @@ function screenshotCall (method, args = {}) {
     case 'spaces:list': return P(clone(SPACES))
     case 'list:getAll': return P(clone(LISTS[g] || []))
     case 'item:getAll': return P(clone(ITEMS[args.listId] || []))
+    case 'list:previews': return P(Object.fromEntries((LISTS[g] || []).map((l) => [l.id, preview(l)])))
+    case 'item:getPhoto': return P(PHOTOS.oil)
+    case 'member:getRemoved': return P([])
+    case 'crew:list': return P({ crews: [], canEdit: true })
+    case 'space:status': return P({ available: true, writable: true, conns: 2, members: 3, lists: 6, away: null, clock: [] })
+    case 'note:getPhoto': return P(PHOTOS[args.hash])
     case 'member:getAll': return P(clone(MEMBERS[g] || []))
     case 'member:publish': return P({ published: true })
     case 'donation:status': return P({ due: false, shown: true, firstUseAt: FROZEN_MS })
@@ -151,10 +183,12 @@ export const SCREENSHOT_ROUTE = SCREENSHOT_SCENE != null ? (ROUTES[SCREENSHOT_SC
 export { screenshotCall }
 
 // Prepare the environment for a clean capture: force the dark theme, mark the
-// guided tour as already seen (so it never overlays the frame), and freeze the
-// clock. Called by ipc.js once, at import, when a scene is active.
+// guided tour as already seen (so it never overlays the frame), close the list that
+// was open and freeze the clock. Called by ipc.js once, at import, when a scene is active.
 export function installScreenshotEnv () {
   try { window.localStorage.setItem('pearlist:theme', 'dark') } catch {}
-  try { window.localStorage.setItem('pearlist:tourSeen', '1') } catch {}
+  try { window.localStorage.setItem('pearlist:tourSeen:v3', '1') } catch {}
+  try { window.localStorage.removeItem('pearlist:place') } catch {} // or the list of the scene before reopens
+  try { window.localStorage.setItem('pearlist:cardorder:fam', JSON.stringify(['groceries', 'lake', 'chores', 'packing', 'gifts', 'hardware'])) } catch {}
   freezeDate()
 }
