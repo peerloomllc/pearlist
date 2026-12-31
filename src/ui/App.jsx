@@ -243,11 +243,11 @@ function useItemPhoto (groupId, item, size) {
   return src
 }
 
-function PhotoThumb ({ groupId, item, size = 40, onClick }) {
+function PhotoThumb ({ groupId, item, size = 44, onClick, style }) {
   const src = useItemPhoto(groupId, item, 'thumb')
   return (
     <button onClick={(e) => { e.stopPropagation(); onClick?.() }} aria-label='View photo'
-      style={{ width: size, height: size, flexShrink: 0, padding: 0, border: `1px solid ${c.border}`, borderRadius: r.sm, background: c.surface.elevated, overflow: 'hidden', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', color: c.text.muted }}>
+      style={{ width: size, height: size, flexShrink: 0, padding: 0, border: `1px solid ${c.edge}`, borderRadius: r.sm, background: c.surface.elevated, overflow: 'hidden', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', color: c.text.muted, ...style }}>
       {src ? <img src={src} alt='' style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} /> : <Camera size={Math.round(size * 0.5)} weight='regular' />}
     </button>
   )
@@ -362,15 +362,15 @@ function Button ({ variant = 'primary', children, style, ...rest }) {
 }
 
 function IconButton ({ children, label, style, ...rest }) {
-  return <button aria-label={label} style={{ width: 36, height: 36, padding: 0, background: 'none', color: c.text.secondary, border: 'none', fontSize: 22, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', ...style }} {...rest}>{children}</button>
+  return <button aria-label={label} style={{ width: 44, height: 44, padding: 0, background: 'none', color: c.text.secondary, border: 'none', fontSize: 22, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', ...style }} {...rest}>{children}</button>
 }
 
 function TopBar ({ title, left, right }) {
   return (
-    <header style={{ display: 'flex', alignItems: 'center', gap: sp.sm, padding: `calc(var(--pear-safe-top) + ${sp.md}px) calc(var(--pear-safe-right) + ${sp.base}px) ${sp.md}px calc(var(--pear-safe-left) + ${sp.base}px)`, borderBottom: `1px solid ${c.border}`, background: c.surface.base, position: 'sticky', top: 0, zIndex: 5 }}>
-      <div style={{ width: 36, display: 'flex' }}>{left || null}</div>
+    <header style={{ display: 'flex', alignItems: 'center', gap: sp.sm, padding: `calc(var(--pear-safe-top) + ${sp.sm}px) calc(var(--pear-safe-right) + ${sp.md}px) ${sp.sm}px calc(var(--pear-safe-left) + ${sp.md}px)`, borderBottom: `1px solid ${c.border}`, background: c.surface.base, position: 'sticky', top: 0, zIndex: 5 }}>
+      <div style={{ width: 44, display: 'flex' }}>{left || null}</div>
       <h1 style={{ flex: 1, textAlign: 'center', fontSize: 20, fontWeight: 400, margin: 0, color: c.text.primary, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{title}</h1>
-      <div style={{ width: 36, display: 'flex', justifyContent: 'flex-end' }}>{right || null}</div>
+      <div style={{ width: 44, display: 'flex', justifyContent: 'flex-end' }}>{right || null}</div>
     </header>
   )
 }
@@ -381,7 +381,7 @@ function Field ({ value, onChange, placeholder, onEnter, autoFocus }) {
       value={value} placeholder={placeholder} autoFocus={autoFocus}
       onChange={(e) => onChange(e.target.value)}
       onKeyDown={(e) => { if (e.key === 'Enter' && onEnter) onEnter() }}
-      style={{ width: '100%', padding: '12px 14px', background: c.surface.input, color: c.text.primary, border: `1px solid ${c.border}`, borderRadius: r.md, fontSize: 16, outline: 'none' }}
+      style={{ width: '100%', padding: '12px 14px', background: c.surface.input, color: c.text.primary, border: `1px solid ${c.edge}`, borderRadius: r.md, fontSize: 16, outline: 'none' }}
     />
   )
 }
@@ -406,7 +406,10 @@ function popBackStack () {
   top.close()
   return true
 }
-function useBackLayer (active, onClose) {
+// With `box`, the window also takes the focus so a screen reader announces it, keeps the
+// Tab key inside, closes on Esc and gives the focus back. `from` had it before the
+// window drew itself, when a field in it takes the focus on its own.
+function useBackLayer (active, onClose, box, from) {
   const closeRef = useRef(onClose)
   closeRef.current = onClose
   useEffect(() => {
@@ -414,10 +417,26 @@ function useBackLayer (active, onClose) {
     const entry = { close: () => closeRef.current?.() }
     _backStack.push(entry)
     notifyBackStack()
+    const el = box?.current
+    const before = from?.current || document.activeElement
+    if (el && !el.contains(document.activeElement)) el.focus({ preventScroll: true })
+    const onKey = (e) => {
+      if (_backStack[_backStack.length - 1] !== entry) return
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); entry.close() }
+      if (e.key !== 'Tab') return
+      const all = [...el.querySelectorAll('button:not(:disabled), input:not([type=file]):not(:disabled), textarea, select, a[href]')]
+      const at = all.indexOf(document.activeElement)
+      if (!all.length || (e.shiftKey ? at <= 0 : at === all.length - 1 || at < 0)) { e.preventDefault(); (e.shiftKey ? all[all.length - 1] : all[0])?.focus() }
+    }
+    if (el) window.addEventListener('keydown', onKey, true)
     return () => {
       const idx = _backStack.lastIndexOf(entry)
       if (idx !== -1) _backStack.splice(idx, 1)
       notifyBackStack()
+      if (!el) return
+      window.removeEventListener('keydown', onKey, true)
+      const now = document.activeElement
+      if (before?.isConnected && before !== document.body && (!now || now === document.body || el.contains(now))) before.focus({ preventScroll: true })
     }
   }, [active])
 }
@@ -438,15 +457,16 @@ function useShownArea () {
   return area
 }
 
-function BottomSheet ({ open, onClose, title, children, z = 100 }) {
+function BottomSheet ({ open, onClose, title, label, children, z = 100 }) {
   const [render, setRender] = useState(open)
   const [shown, setShown] = useState(false)
   const sheetRef = useRef(null)
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
-  useBackLayer(open, () => onCloseRef.current?.())
+  const fromRef = useRef(null)
+  useBackLayer(open && render, () => onCloseRef.current?.(), sheetRef, fromRef)
   useEffect(() => {
-    if (open) { setRender(true); const t = setTimeout(() => setShown(true), 20); return () => clearTimeout(t) }
+    if (open) { fromRef.current = document.activeElement; setRender(true); const t = setTimeout(() => setShown(true), 20); return () => clearTimeout(t) }
     setShown(false); const t = setTimeout(() => setRender(false), 280); return () => clearTimeout(t)
   }, [open])
   useEffect(() => {
@@ -505,9 +525,9 @@ function BottomSheet ({ open, onClose, title, children, z = 100 }) {
   if (!render) return null
   return (
     <div onClick={onClose} style={{ position: 'fixed', left: 0, right: 0, top: area ? area.top : 0, height: area ? area.height : '100%', zIndex: z, background: shown ? 'rgba(0,0,0,0.55)' : 'rgba(0,0,0,0)', transition: 'background 280ms ease', display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }}>
-      <div ref={sheetRef} onClick={(e) => e.stopPropagation()} style={{ position: 'relative', width: '100%', maxWidth: 600, background: c.surface.card, borderRadius: `${r.sheet}px ${r.sheet}px 0 0`, maxHeight: area ? 'calc(100% - var(--pear-safe-top))' : '85dvh', overflowY: 'auto', overscrollBehavior: 'contain', transform: shown ? 'translateY(0)' : 'translateY(100%)', transition: SHEET_EASE, padding: `${sp.sm}px ${sp.lg}px ${area ? `${sp.xl}px` : `calc(var(--pear-safe-bottom) + ${sp.xl}px)`}` }}>
+      <div ref={sheetRef} tabIndex={-1} role='dialog' aria-modal='true' aria-label={title || label} onClick={(e) => e.stopPropagation()} style={{ outline: 'none', position: 'relative', width: '100%', maxWidth: 600, background: c.surface.card, borderRadius: `${r.sheet}px ${r.sheet}px 0 0`, maxHeight: area ? 'calc(100% - var(--pear-safe-top))' : '85dvh', overflowY: 'auto', overscrollBehavior: 'contain', transform: shown ? 'translateY(0)' : 'translateY(100%)', transition: SHEET_EASE, padding: `${sp.sm}px ${sp.lg}px ${area ? `${sp.xl}px` : `calc(var(--pear-safe-bottom) + ${sp.xl}px)`}` }}>
         <div style={{ position: 'sticky', top: sp.sm, height: 0, zIndex: 1 }}>
-          <IconButton label='Close' onClick={onClose} style={{ position: 'absolute', top: sp.xs - sp.sm, right: sp.xs - sp.lg, color: c.text.muted, background: c.surface.card, borderRadius: r.full }}><X size={20} weight='regular' /></IconButton>
+          <IconButton label='Close' onClick={onClose} style={{ position: 'absolute', top: -sp.sm, right: -sp.lg, color: c.text.muted, background: c.surface.card, borderRadius: r.full }}><X size={20} weight='regular' /></IconButton>
         </div>
         <div style={{ width: 36, height: 4, borderRadius: 2, background: c.text.muted, margin: '6px auto 14px' }} />
         {title ? <h2 style={{ textAlign: 'center', fontSize: 17, fontWeight: 400, margin: `0 0 ${sp.base}px`, padding: '0 32px', color: c.text.primary }}>{title}</h2> : null}
@@ -529,7 +549,7 @@ function BottomSheet ({ open, onClose, title, children, z = 100 }) {
 
 function PresetRow ({ label, detail, onClick, danger }) {
   return (
-    <button onClick={onClick} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: sp.md, padding: '14px 16px', marginBottom: sp.sm, background: c.surface.input, border: `1px solid ${c.border}`, borderRadius: r.md, cursor: 'pointer', textAlign: 'left', fontFamily: FONT }}>
+    <button onClick={onClick} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: sp.md, padding: '14px 16px', marginBottom: sp.sm, background: c.surface.input, border: `1px solid ${c.edge}`, borderRadius: r.md, cursor: 'pointer', textAlign: 'left', fontFamily: FONT }}>
       <span style={{ color: danger ? c.error : c.text.primary, fontSize: 16, fontWeight: 300 }}>{label}</span>
       {detail ? <span style={{ color: c.text.muted, fontSize: 13, flexShrink: 0 }}>{detail}</span> : null}
     </button>
@@ -539,7 +559,7 @@ function PresetRow ({ label, detail, onClick, danger }) {
 // One labelled value with a minus and a plus. Used for both the day and the time
 // so they read as the same control.
 function Stepper ({ label, value, onStep }) {
-  const btn = { width: 44, height: 44, flexShrink: 0, borderRadius: r.md, border: `1px solid ${c.border}`, background: c.surface.input, color: c.text.primary, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }
+  const btn = { width: 44, height: 44, flexShrink: 0, borderRadius: r.md, border: `1px solid ${c.edge}`, background: c.surface.input, color: c.text.primary, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: sp.md, marginBottom: sp.sm }}>
       <span style={{ color: c.text.secondary, fontSize: 13, width: 44, flexShrink: 0 }}>{label}</span>
@@ -619,10 +639,12 @@ function TimeOfDaySheet ({ open, hour, minute, onClose, onPick }) {
   )
 }
 
-function Toggle ({ on: isOn, onChange, disabled }) {
+function Toggle ({ on: isOn, onChange, disabled, label }) {
   return (
-    <button onClick={() => { if (!disabled) onChange(!isOn) }} disabled={disabled} aria-label='toggle' style={{ width: 44, height: 26, flexShrink: 0, borderRadius: r.full, border: 'none', cursor: disabled ? 'default' : 'pointer', background: isOn ? c.primary : c.track, position: 'relative', transition: 'background 160ms', padding: 0, opacity: disabled ? 0.4 : 1 }}>
-      <span style={{ position: 'absolute', top: 3, left: isOn ? 21 : 3, width: 20, height: 20, borderRadius: '50%', background: '#fff', boxShadow: '0 1px 3px rgba(0,0,0,0.35)', transition: 'left 160ms' }} />
+    <button onClick={() => { if (!disabled) onChange(!isOn) }} disabled={disabled} role='switch' aria-checked={!!isOn} aria-label={label} style={{ width: 44, height: 44, margin: '-8px 0', flexShrink: 0, border: 'none', background: 'none', display: 'flex', alignItems: 'center', cursor: disabled ? 'default' : 'pointer', padding: 0, opacity: disabled ? 0.4 : 1 }}>
+      <span style={{ position: 'relative', width: 44, height: 26, borderRadius: r.full, background: isOn ? c.primary : c.surface.input, boxShadow: isOn ? 'none' : `inset 0 0 0 1px ${c.edge}`, transition: 'background 160ms' }}>
+        <span style={{ position: 'absolute', top: 3, left: isOn ? 21 : 3, width: 20, height: 20, borderRadius: '50%', background: isOn ? c.text.onPrimary : c.edge, transition: 'left 160ms' }} />
+      </span>
     </button>
   )
 }
@@ -631,7 +653,7 @@ function Toggle ({ on: isOn, onChange, disabled }) {
 const THEME_CHOICES = [['auto', 'Phone'], ['light', 'Light'], ['dark', 'Dark']]
 function ThemePicker ({ value, onChange }) {
   return (
-    <div role='radiogroup' aria-label='Theme' style={{ display: 'flex', padding: 2, borderRadius: r.md, background: c.surface.input, border: `1px solid ${c.border}`, flexShrink: 0 }}>
+    <div role='radiogroup' aria-label='Theme' style={{ display: 'flex', padding: 2, borderRadius: r.md, background: c.surface.input, border: `1px solid ${c.edge}`, flexShrink: 0 }}>
       {THEME_CHOICES.map(([key, label]) => (
         <button key={key} role='radio' aria-checked={value === key} onClick={() => onChange(key)}
           style={{ padding: '6px 12px', borderRadius: r.sm, border: 'none', background: value === key ? c.primary : 'none', color: value === key ? c.text.onPrimary : c.text.secondary, fontSize: 13, fontFamily: FONT, cursor: 'pointer' }}>{label}</button>
@@ -646,13 +668,13 @@ function AssigneeChip ({ name }) {
   if (!name) return null
   let h = 0; for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0
   const bg = AVATAR_COLORS[h % AVATAR_COLORS.length]
-  return <span title={name} style={{ width: 22, height: 22, borderRadius: '50%', background: bg, color: '#0a1f23', fontSize: 11, fontWeight: 500, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{name.slice(0, 1).toUpperCase()}</span>
+  return <span title={name} style={{ width: 22, height: 22, borderRadius: '50%', background: bg, color: '#0a1f23', fontSize: 12, fontWeight: 500, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>{name.slice(0, 1).toUpperCase()}</span>
 }
 
 function Avatar ({ name, avatar, size = 40 }) {
   const src = avatarSrc(avatar)
   if (src) return <img src={src} alt='' style={{ width: size, height: size, borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }} />
-  return <div style={{ width: size, height: size, borderRadius: '50%', background: c.surface.elevated, color: c.text.secondary, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: size * 0.42, fontWeight: 400, flexShrink: 0 }}>{initialsFor(name)}</div>
+  return <div style={{ width: size, height: size, borderRadius: '50%', background: c.surface.elevated, color: c.text.secondary, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: Math.max(12, size * 0.42), fontWeight: 400, flexShrink: 0 }}>{initialsFor(name)}</div>
 }
 
 // Resolve an assignee pubkey to that member's avatar (or a neutral ? if the
@@ -663,7 +685,7 @@ function Avatar ({ name, avatar, size = 40 }) {
 function memberFor (members, pubkey) {
   return members.find((x) => x.pubkey === pubkey || (x.keys && x.keys.includes(pubkey)))
 }
-function AssigneeAvatar ({ pubkey, members, size = 22 }) {
+function AssigneeAvatar ({ pubkey, members, size = 24 }) {
   if (!pubkey) return null
   const m = memberFor(members, pubkey)
   return <Avatar name={m?.displayName || '?'} avatar={m?.avatar} size={size} />
@@ -761,7 +783,7 @@ function MultiAssigneePickerSheet ({ open, onClose, members, selfPubkey, current
 }
 
 // Up to three overlapping avatars, then "+N".
-function AvatarStack ({ keys, members, size = 22, done }) {
+function AvatarStack ({ keys, members, size = 24, done }) {
   const shown = keys.slice(0, 3)
   return (
     <span style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
@@ -810,7 +832,7 @@ function AislePickerSheet ({ open, onClose, current, onPick, custom = [], noun =
       ))}
       <div style={{ display: 'flex', gap: sp.sm, borderTop: `1px solid ${c.divider}`, paddingTop: sp.md, marginTop: sp.xs }}>
         <input value={newName} onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') add() }} placeholder={`New ${noun}`} maxLength={24} autoCapitalize='words'
-          style={{ flex: 1, minWidth: 0, padding: '10px 12px', background: c.surface.input, color: c.text.primary, border: `1px solid ${c.border}`, borderRadius: r.md, fontSize: 15, fontFamily: FONT, outline: 'none' }} />
+          style={{ flex: 1, minWidth: 0, padding: '10px 12px', background: c.surface.input, color: c.text.primary, border: `1px solid ${c.edge}`, borderRadius: r.md, fontSize: 15, fontFamily: FONT, outline: 'none' }} />
         <button onClick={add} disabled={!clean} style={{ padding: '0 16px', borderRadius: r.md, border: 'none', background: clean ? c.primary : c.surface.input, color: clean ? c.text.onPrimary : c.text.muted, cursor: clean ? 'pointer' : 'default', fontSize: 14, fontWeight: 500 }}>Add</button>
       </div>
     </BottomSheet>
@@ -829,7 +851,7 @@ function AislePickerSheet ({ open, onClose, current, onPick, custom = [], noun =
 function Collapsible ({ title, icon: Icon, open, onToggle, maxHeight = 600, children }) {
   return (
     <div style={{ background: c.surface.elevated, borderRadius: r.lg, overflow: 'hidden', marginBottom: sp.sm }}>
-      <button onClick={onToggle} style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: `${sp.base}px`, background: 'none', border: 'none', cursor: 'pointer', color: c.text.primary, fontSize: 16, fontWeight: 400 }}>
+      <button onClick={onToggle} aria-expanded={!!open} style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: `${sp.base}px`, background: 'none', border: 'none', cursor: 'pointer', color: c.text.primary, fontSize: 16, fontWeight: 400 }}>
         {/* `icon` is OPTIONAL and the prop name matches PearCal's and PearCircle's
             Collapsible, so the three stay recognisably one component. The About page
             passes none and is unchanged. */}
@@ -839,7 +861,7 @@ function Collapsible ({ title, icon: Icon, open, onToggle, maxHeight = 600, chil
         </span>
         <CaretRight size={18} color={c.text.muted} weight='regular' style={{ flexShrink: 0, transition: 'transform 0.3s', transform: open ? 'rotate(90deg)' : 'rotate(0deg)' }} />
       </button>
-      <div style={{ maxHeight: open ? maxHeight : 0, overflow: 'hidden', transition: 'max-height 0.35s cubic-bezier(0.4,0,0.2,1)' }}>
+      <div style={{ maxHeight: open ? maxHeight : 0, visibility: open ? 'visible' : 'hidden', overflow: 'hidden', transition: 'max-height 0.35s cubic-bezier(0.4,0,0.2,1), visibility 0.35s' }}>
         <div style={{ padding: `0 ${sp.base}px ${sp.base}px` }}>{children}</div>
       </div>
     </div>
@@ -876,9 +898,9 @@ function TabBar ({ active, onChange }) {
       {tabs.map(({ key, label, Icon }) => {
         const on = active === key
         return (
-          <button key={key} onClick={() => { haptic('light'); onChange(key) }} aria-label={label} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3, padding: `${sp.sm}px 0`, border: 'none', background: 'none', cursor: 'pointer' }}>
+          <button key={key} onClick={() => { haptic('light'); onChange(key) }} aria-label={label} aria-current={on ? 'page' : undefined} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3, padding: `${sp.sm}px 0`, border: 'none', background: 'none', cursor: 'pointer' }}>
             <Icon size={22} weight={on ? 'fill' : 'regular'} color={on ? c.primary : c.text.muted} />
-            <span style={{ fontSize: 11, fontWeight: on ? 500 : 400, color: on ? c.primary : c.text.muted }}>{label}</span>
+            <span style={{ fontSize: 12, fontWeight: on ? 500 : 400, color: on ? c.primary : c.text.muted }}>{label}</span>
           </button>
         )
       })}
@@ -1098,14 +1120,22 @@ function UndoToast ({ count, onUndo }) {
   )
 }
 
+// The round tick. The button around it carries the tap area and the name.
+function TickCircle ({ on, size = 24, style }) {
+  return <span style={{ width: size, height: size, flexShrink: 0, borderRadius: '50%', border: `2px solid ${on ? c.primary : c.text.muted}`, background: on ? c.primary : 'transparent', color: c.text.onPrimary, display: 'flex', alignItems: 'center', justifyContent: 'center', ...style }}>{on ? <Check size={15} weight='bold' /> : null}</span>
+}
+
 function ItemRow ({ item, groupId, members, onToggle, onOpen, onPhoto, dragHandle }) {
   const checked = !!item.checked
   // The item's link field, or else the first link typed into its text or note.
   const link = item.url || firstLink(item.text, item.note)
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: sp.md, padding: `${sp.md}px ${sp.base}px`, borderBottom: `1px solid ${c.divider}` }}>
-      <button onClick={() => onToggle(item)} data-haptic={checked ? 'light' : 'success'} aria-label={checked ? 'uncheck' : 'check'} style={{ width: 24, height: 24, flexShrink: 0, borderRadius: '50%', border: `2px solid ${checked ? c.primary : c.text.muted}`, background: checked ? c.primary : 'transparent', color: c.text.onPrimary, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, padding: 0, animation: checked ? 'pearlist-pop 240ms ease' : 'none' }}>{checked ? <Check size={15} weight='bold' /> : null}</button>
-      <button onClick={() => onOpen(item)} style={{ flex: 1, minWidth: 0, textAlign: 'left', background: 'none', border: 'none', cursor: 'pointer', padding: 0, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}>
+    <div style={{ display: 'flex', alignItems: 'center', paddingRight: dragHandle ? 0 : sp.xs, borderBottom: `1px solid ${c.divider}` }}>
+      {/* The tap area is the whole left end of the row. */}
+      <button onClick={() => onToggle(item)} data-haptic={checked ? 'light' : 'success'} role='checkbox' aria-checked={checked} aria-label={item.text} style={{ alignSelf: 'stretch', flexShrink: 0, padding: `0 ${sp.md}px 0 ${sp.base}px`, border: 'none', background: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
+        <TickCircle on={checked} style={{ animation: checked ? 'pearlist-pop 240ms ease' : 'none' }} />
+      </button>
+      <button onClick={() => onOpen(item)} style={{ alignSelf: 'stretch', flex: 1, minWidth: 0, textAlign: 'left', background: 'none', border: 'none', cursor: 'pointer', padding: `${sp.md}px ${link && !item.photo ? 0 : sp.md}px ${sp.md}px 0`, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'flex-start', gap: 2 }}>
         <span style={{ display: 'flex', alignItems: 'center', gap: sp.sm, maxWidth: '100%' }}>
           <span style={{ position: 'relative', zIndex: 0, color: c.text.primary, fontSize: 16, fontWeight: 300, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {item.text}
@@ -1118,16 +1148,18 @@ function ItemRow ({ item, groupId, members, onToggle, onOpen, onPhoto, dragHandl
         {item.url ? <span style={{ color: c.text.muted, fontSize: 13, fontWeight: 300, lineHeight: 1.3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '100%' }}>{siteName(item.url)}</span> : null}
         {item.crewRows ? <span style={{ color: c.text.muted, fontSize: 13, fontWeight: 300 }}>{`${item.crewDone} of ${item.crewRows.length} done`}</span> : null}
       </button>
-      {item.photo ? <PhotoThumb groupId={groupId} item={item} onClick={() => onPhoto?.(item)} /> : null}
-      {link ? <button onClick={(e) => { e.stopPropagation(); openUrl(link) }} aria-label='Open link' style={{ width: 34, height: 34, flexShrink: 0, background: 'none', border: 'none', cursor: 'pointer', color: c.accent, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><LinkIcon /></button> : null}
-      {item.crewRows
-        ? <AvatarStack keys={item.crewRows.map((r) => r.assignee)} done={item.crewRows.map((r) => !!r.checked)} members={members} size={24} />
-        : <AssigneeAvatar pubkey={item.assignee} members={members} size={24} />}
+      {item.photo ? <PhotoThumb groupId={groupId} item={item} onClick={() => onPhoto?.(item)} style={{ margin: `${sp.sm}px ${link ? 0 : sp.md}px ${sp.sm}px 0` }} /> : null}
+      {link ? <button onClick={(e) => { e.stopPropagation(); openUrl(link) }} aria-label='Open link' style={{ width: 44, height: 44, flexShrink: 0, background: 'none', border: 'none', cursor: 'pointer', color: c.accent, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><LinkIcon /></button> : null}
+      {item.crewRows || item.assignee ? <span style={{ display: 'flex', flexShrink: 0, marginRight: dragHandle ? 0 : sp.md }}>
+        {item.crewRows
+          ? <AvatarStack keys={item.crewRows.map((r) => r.assignee)} done={item.crewRows.map((r) => !!r.checked)} members={members} size={24} />
+          : <AssigneeAvatar pubkey={item.assignee} members={members} size={24} />}
+      </span> : null}
       {dragHandle ? <span
         onTouchStart={(e) => { e.stopPropagation(); dragHandle.onTouchStart?.(e) }}
         onPointerDown={(e) => { e.stopPropagation(); dragHandle.onPointerDown?.(e) }}
         onClick={(e) => e.stopPropagation()} aria-label='Reorder'
-        style={{ flexShrink: 0, marginLeft: 2, padding: '6px 2px', color: c.text.muted, cursor: 'grab', touchAction: 'none', display: 'flex', alignItems: 'center' }}><DotsSixVertical size={20} weight='bold' /></span> : null}
+        data-drag style={{ flexShrink: 0, alignSelf: 'stretch', width: 44, minHeight: 44, color: c.text.muted, cursor: 'grab', touchAction: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><DotsSixVertical size={20} weight='bold' /></span> : null}
     </div>
   )
 }
@@ -1586,7 +1618,7 @@ function CollapsibleRows ({ collapsed, children }) {
       {/* minWidth 0: a grid item otherwise widens to its content's longest unbroken
           line, so a long note pushed the whole row past the screen edge instead of
           being cut off with an ellipsis (user report 2026-10-28). */}
-      <div style={{ overflow: clip ? 'hidden' : 'visible', minHeight: 0, minWidth: 0 }}>{children}</div>
+      <div style={{ overflow: clip ? 'hidden' : 'visible', visibility: collapsed ? 'hidden' : 'visible', transition: 'visibility 340ms', minHeight: 0, minWidth: 0 }}>{children}</div>
     </div>
   )
 }
@@ -1617,17 +1649,17 @@ function AisleGroupedItems ({ items, renderRow, collapsed, onToggle, onAddTo, ai
           <div key={aisle} data-aisle={aisle} style={aisleTarget ? { background: 'color-mix(in srgb, var(--color-primary) 9%, transparent)' } : undefined}>
             <div
               data-aisle-header={aisle}
-              style={{ top: 0, width: '100%', display: 'flex', alignItems: 'center', gap: sp.sm, background: aisleTarget ? 'color-mix(in srgb, var(--color-primary) 22%, transparent)' : (dragOver?.kind === 'aisle' && dragOver?.aisle === aisle ? c.surface.input : c.surface.elevated), borderTop: `1px solid ${aisleTarget ? c.primary : c.divider}`, borderBottom: `1px solid ${aisleTarget ? c.primary : c.divider}`, padding: `${sp.sm}px ${sp.base}px`, position: headerLifted ? 'relative' : 'sticky', zIndex: headerLifted ? 50 : 1, boxShadow: headerLifted ? '0 10px 26px rgba(0,0,0,0.45)' : 'none' }}
+              style={{ top: 0, width: '100%', display: 'flex', alignItems: 'center', background: aisleTarget ? 'color-mix(in srgb, var(--color-primary) 22%, transparent)' : (dragOver?.kind === 'aisle' && dragOver?.aisle === aisle ? c.surface.input : c.surface.elevated), borderTop: `1px solid ${aisleTarget ? c.primary : c.divider}`, borderBottom: `1px solid ${aisleTarget ? c.primary : c.divider}`, padding: `0 ${dragProps ? 0 : onAddTo ? sp.xs : sp.base}px 0 ${sp.base}px`, position: headerLifted ? 'relative' : 'sticky', zIndex: headerLifted ? 50 : 1, boxShadow: headerLifted ? '0 10px 26px rgba(0,0,0,0.45)' : 'none' }}
             >
-              <button onClick={() => { if (didDrag?.()) return; onToggle?.(aisle) }} style={{ flex: 1, display: 'flex', alignItems: 'center', gap: sp.sm, background: 'none', border: 'none', padding: 0, cursor: 'pointer', minWidth: 0 }}>
+              <button onClick={() => { if (didDrag?.()) return; onToggle?.(aisle) }} aria-expanded={!isCollapsed} style={{ flex: 1, display: 'flex', alignItems: 'center', gap: sp.sm, background: 'none', border: 'none', padding: 0, cursor: 'pointer', minWidth: 0 }}>
                 <CaretRight size={12} weight='bold' color={c.text.muted} style={{ flexShrink: 0, transform: isCollapsed ? 'none' : 'rotate(90deg)', transition: 'transform 180ms ease' }} />
                 <span style={{ flex: 1, textAlign: 'left', fontSize: 12, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: c.text.primary, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
               </button>
               {aisleTarget
                 ? <span style={{ fontSize: 12, fontWeight: 600, color: c.primary, flexShrink: 0, maxWidth: 170, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Move to {label}</span>
-                : <span style={{ fontFamily: MONO, fontSize: 11, color: c.text.secondary, background: c.surface.input, borderRadius: r.sm, padding: '1px 7px', flexShrink: 0 }}>{open < rows.length ? `${open}/${rows.length}` : rows.length}</span>}
-              {onAddTo ? <button onClick={(e) => { e.stopPropagation(); if (didDrag?.()) return; onAddTo(aisle) }} aria-label={`Add to ${label}`} style={{ flexShrink: 0, padding: '8px 8px', margin: '-6px 0', background: 'none', border: 'none', color: c.text.secondary, cursor: 'pointer', display: 'flex', alignItems: 'center' }}><Plus size={18} weight='bold' /></button> : null}
-              {dragProps ? <span {...dragProps('aisle', aisle, aisle)} onClick={(e) => e.stopPropagation()} aria-label='Reorder aisle' style={{ flexShrink: 0, padding: '4px 2px', color: c.text.muted, cursor: 'grab', touchAction: 'none', display: 'flex' }}><DotsSixVertical size={18} weight='bold' /></span> : null}
+                : <span style={{ fontFamily: MONO, fontSize: 12, color: c.text.secondary, background: c.surface.input, borderRadius: r.sm, padding: '1px 7px', flexShrink: 0 }}>{open < rows.length ? `${open}/${rows.length}` : rows.length}</span>}
+              {onAddTo ? <button onClick={(e) => { e.stopPropagation(); if (didDrag?.()) return; onAddTo(aisle) }} aria-label={`Add to ${label}`} style={{ flexShrink: 0, padding: 0, background: 'none', border: 'none', color: c.text.secondary, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Plus size={18} weight='bold' /></button> : null}
+              {dragProps ? <span {...dragProps('aisle', aisle, aisle)} onClick={(e) => e.stopPropagation()} aria-label='Reorder aisle' data-drag style={{ flexShrink: 0, width: 44, height: 44, color: c.text.muted, cursor: 'grab', touchAction: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><DotsSixVertical size={18} weight='bold' /></span> : null}
             </div>
             <CollapsibleRows collapsed={isCollapsed}>
               {rows.map((it) => {
@@ -1672,7 +1704,7 @@ function FlatItems ({ items, renderRow, sinkChecked, collapsed, onToggle, flashI
         style={{ width: '100%', display: 'flex', alignItems: 'center', gap: sp.sm, background: c.surface.elevated, border: 'none', borderTop: `1px solid ${c.divider}`, borderBottom: `1px solid ${c.divider}`, padding: `${sp.sm}px ${sp.base}px`, cursor: 'pointer' }}>
         <CaretRight size={12} weight='bold' color={c.text.muted} style={{ flexShrink: 0, transform: isCollapsed ? 'none' : 'rotate(90deg)', transition: 'transform 180ms ease' }} />
         <span style={{ flex: 1, textAlign: 'left', fontSize: 12, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: c.text.secondary }}>Checked</span>
-        <span style={{ fontFamily: MONO, fontSize: 11, color: c.text.secondary, background: c.surface.input, borderRadius: r.sm, padding: '1px 7px', flexShrink: 0 }}>{done.length}</span>
+        <span style={{ fontFamily: MONO, fontSize: 12, color: c.text.secondary, background: c.surface.input, borderRadius: r.sm, padding: '1px 7px', flexShrink: 0 }}>{done.length}</span>
       </button>
       <CollapsibleRows collapsed={isCollapsed}>{done.map(row)}</CollapsibleRows>
     </>
@@ -1695,12 +1727,12 @@ function ReminderGroupedItems ({ items, renderRow, collapsed, onToggle, sinkChec
         const open = rows.filter((it) => !it.checked).length
         return (
           <div key={key}>
-            <div style={{ top: 0, position: 'sticky', zIndex: 1, display: 'flex', alignItems: 'center', gap: sp.sm, background: c.surface.elevated, borderTop: `1px solid ${c.divider}`, borderBottom: `1px solid ${c.divider}`, padding: `${sp.sm}px ${sp.base}px` }}>
-              <button onClick={() => onToggle?.(key)} style={{ flex: 1, display: 'flex', alignItems: 'center', gap: sp.sm, background: 'none', border: 'none', padding: 0, cursor: 'pointer', minWidth: 0 }}>
+            <div style={{ top: 0, position: 'sticky', zIndex: 1, display: 'flex', alignItems: 'center', gap: sp.sm, background: c.surface.elevated, borderTop: `1px solid ${c.divider}`, borderBottom: `1px solid ${c.divider}`, padding: `0 ${sp.base}px` }}>
+              <button onClick={() => onToggle?.(key)} aria-expanded={!isCollapsed} style={{ flex: 1, display: 'flex', alignItems: 'center', gap: sp.sm, background: 'none', border: 'none', padding: 0, cursor: 'pointer', minWidth: 0 }}>
                 <CaretRight size={12} weight='bold' color={c.text.muted} style={{ flexShrink: 0, transform: isCollapsed ? 'none' : 'rotate(90deg)', transition: 'transform 180ms ease' }} />
                 <span style={{ flex: 1, textAlign: 'left', fontSize: 12, fontWeight: 600, letterSpacing: 0.6, textTransform: 'uppercase', color: c.text.primary }}>{group}</span>
               </button>
-              <span style={{ fontFamily: MONO, fontSize: 11, color: c.text.secondary, background: c.surface.input, borderRadius: r.sm, padding: '1px 7px', flexShrink: 0 }}>{open < rows.length ? `${open}/${rows.length}` : rows.length}</span>
+              <span style={{ fontFamily: MONO, fontSize: 12, color: c.text.secondary, background: c.surface.input, borderRadius: r.sm, padding: '1px 7px', flexShrink: 0 }}>{open < rows.length ? `${open}/${rows.length}` : rows.length}</span>
             </div>
             <CollapsibleRows collapsed={isCollapsed}>
               {rows.map((it) => (
@@ -1801,14 +1833,14 @@ function NameSetup ({ profile, onDone, onLink }) {
         <p style={{ color: c.text.secondary, fontSize: 15, fontWeight: 300, marginTop: sp.sm }}>Set your name so the people you share with know who's who.</p>
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: sp.sm }}>
-        <button onClick={() => openFilePicker(fileRef)} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, borderRadius: '50%' }}>
+        <button onClick={() => openFilePicker(fileRef)} aria-label={hasAvatar ? 'Change photo' : 'Add a photo'} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, borderRadius: '50%' }}>
           <Avatar name={name} avatar={avatar} size={96} />
         </button>
         <button onClick={() => openFilePicker(fileRef)} style={{ background: 'none', border: 'none', color: c.primary, fontSize: 14, cursor: 'pointer' }}>{hasAvatar ? 'Change photo' : 'Add a photo (optional)'}</button>
         <input ref={fileRef} type='file' accept='image/*' style={{ display: 'none' }} onChange={onPickFile} />
       </div>
       <input value={name} maxLength={64} autoFocus onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') cont() }} placeholder='Your name'
-        style={{ padding: '14px 16px', background: c.surface.input, color: c.text.primary, border: `1px solid ${c.border}`, borderRadius: r.md, fontSize: 16, outline: 'none', textAlign: 'center' }} />
+        style={{ padding: '14px 16px', background: c.surface.input, color: c.text.primary, border: `1px solid ${c.edge}`, borderRadius: r.md, fontSize: 16, outline: 'none', textAlign: 'center' }} />
       <Button variant='primary' disabled={busy || !name.trim()} style={{ opacity: busy || !name.trim() ? 0.6 : 1 }} onClick={cont}>Continue</Button>
       {/* Deliberately quieter than Continue: naming yourself is still the normal
           path, and this is the one case where it is the wrong question. */}
@@ -1881,7 +1913,7 @@ function GuidedTour ({ open, onDone, onCreate, onJoin, onRestore }) {
         <h2 style={{ fontSize: 20, fontWeight: 400, margin: `${sp.base}px 0 ${sp.sm}px`, color: c.text.primary }}>{step.title}</h2>
         <p style={{ color: c.text.secondary, fontSize: 14, fontWeight: 300, lineHeight: 1.5, margin: `0 0 ${sp.lg}px`, minHeight: 105 }}>{step.body}</p>
         <div style={{ display: 'flex', justifyContent: 'center', gap: 6, marginBottom: sp.base }}>
-          {steps.map((_, k) => <span key={k} style={{ width: 7, height: 7, borderRadius: '50%', background: k === i ? c.primary : c.border }} />)}
+          {steps.map((_, k) => <span key={k} style={{ width: 7, height: 7, borderRadius: '50%', background: k === i ? c.primary : c.edge }} />)}
         </div>
         {onSpaceStep ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: sp.sm }}>
@@ -3610,7 +3642,7 @@ export default function App ({ onStartedOver }) {
         ) : (
         <>
           <TopBar
-            title={<button onClick={() => { setSheet('spaces'); loadSpaces() }} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: 'none', border: 'none', cursor: 'pointer', color: c.text.primary, fontSize: 20, fontWeight: 400, fontFamily: FONT, maxWidth: '100%' }}><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{activeSpace?.name || 'Space'}</span><CaretDown size={16} color={c.text.muted} weight='regular' /></button>}
+            title={<button onClick={() => { setSheet('spaces'); loadSpaces() }} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: 'none', border: 'none', cursor: 'pointer', color: c.text.primary, fontSize: 20, fontWeight: 400, fontFamily: FONT, maxWidth: '100%', verticalAlign: 'top' }}><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{activeSpace?.name || 'Space'}</span><CaretDown size={16} color={c.text.muted} weight='regular' /></button>}
             right={<IconButton label='Invite' onClick={() => setSheet('invite')}><ShareIcon /></IconButton>}
           />
           <MembersBar members={members} onOpen={() => setSheet('members')} />
@@ -3643,7 +3675,7 @@ export default function App ({ onStartedOver }) {
                 </>}
           </div>
           {templates.length && !listDraft.trim() ? (
-            <button onClick={() => setSheet('templates')} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, width: '100%', padding: `${sp.sm}px 0 0`, background: 'none', border: 'none', cursor: 'pointer', color: c.primary, fontSize: 14, fontWeight: 300 }}>
+            <button onClick={() => setSheet('templates')} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, width: '100%', padding: 0, background: 'none', border: 'none', cursor: 'pointer', color: c.primary, fontSize: 14, fontWeight: 300 }}>
               Start from a saved list
             </button>
           ) : null}
@@ -4073,17 +4105,35 @@ function LinkDeviceSheet ({ open, onClose, onLink }) {
 // light and a dark shade so text stays readable in both themes.
 const CARD_BG = Object.fromEntries(LIST_COLORS.map((k) => [k, k === 'default' ? c.surface.card : `var(--card-${k})`]))
 
+// The grays do not stand out enough on the colored cards, so one shade takes their place there.
+const CARD_TEXT = { '--color-text-secondary': 'var(--card-text)', '--color-text-muted': 'var(--card-text)' }
+
 // The colour row in a list's options sheet. Shared with the space.
 function ColorSwatches ({ value, onChange }) {
   return (
-    <div role='radiogroup' aria-label='Colour' style={{ display: 'flex', flexWrap: 'wrap', gap: 10, padding: `${sp.md}px ${sp.xs}px`, borderTop: `1px solid ${c.divider}` }}>
+    <div role='radiogroup' aria-label='Colour' style={{ borderTop: `1px solid ${c.divider}`, padding: `${sp.xs}px 0` }}>
+      {/* 8 of 44 px next to each other, also on a phone 360 px wide. */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', margin: '0 max(-20px, min(-6px, 50% - 176px))' }}>
       {LIST_COLORS.map((k) => (
         <button key={k} role='radio' aria-checked={value === k} aria-label={k === 'default' ? 'No colour' : k} onClick={() => onChange?.(k)}
-          style={{ width: 32, height: 32, borderRadius: '50%', padding: 0, cursor: 'pointer', background: CARD_BG[k], border: value === k ? `2px solid ${c.primary}` : `1px solid ${c.border}`, display: 'flex', alignItems: 'center', justifyContent: 'center', color: c.text.primary }}>
-          {value === k ? <Check size={14} weight='bold' /> : null}
+          style={{ padding: 0, cursor: 'pointer', background: 'none', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', color: c.text.primary }}>
+          <span style={{ width: 32, height: 32, borderRadius: '50%', background: CARD_BG[k], border: value === k ? `2px solid ${c.primary}` : `1px solid ${c.edge}`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{value === k ? <Check size={14} weight='bold' /> : null}</span>
         </button>
       ))}
+      </div>
     </div>
+  )
+}
+
+// A choice that is on or off. The tap area is taller than the pill.
+function Choice ({ on, onClick, children }) {
+  return (
+    <button aria-pressed={on} onClick={onClick} style={{ flexShrink: 0, maxWidth: 180, padding: 0, border: 'none', background: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <span style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0, maxWidth: '100%', padding: '4px 12px', borderRadius: 999, fontSize: 13, background: on ? c.primary : 'none', color: on ? c.text.onPrimary : c.text.secondary, border: `1px solid ${on ? c.primary : c.edge}` }}>
+        {on ? <Check size={13} weight='bold' style={{ flexShrink: 0 }} /> : null}
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{children}</span>
+      </span>
+    </button>
   )
 }
 
@@ -4093,12 +4143,11 @@ function LabelPills ({ labels, picked, onChange }) {
   if (!labels.length) return null
   const on = new Set(picked.map((s) => s.toLowerCase()))
   return (
-    <div style={{ display: 'flex', gap: 6, overflowX: 'auto', scrollbarWidth: 'none', padding: '2px 0' }}>
+    <div style={{ display: 'flex', gap: 6, overflowX: 'auto', scrollbarWidth: 'none' }}>
       {labels.map((l) => {
         const active = on.has(l.toLowerCase())
         return (
-          <button key={l} aria-pressed={active} onClick={() => onChange(active ? picked.filter((p) => p.toLowerCase() !== l.toLowerCase()) : [...picked, l])}
-            style={{ flexShrink: 0, maxWidth: 160, padding: '4px 12px', borderRadius: 999, cursor: 'pointer', fontSize: 13, fontFamily: FONT, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', background: active ? c.primary : 'none', color: active ? c.text.onPrimary : c.text.secondary, border: `1px solid ${active ? c.primary : c.border}` }}>{l}</button>
+          <Choice key={l} on={active} onClick={() => onChange(active ? picked.filter((p) => p.toLowerCase() !== l.toLowerCase()) : [...picked, l])}>{l}</Choice>
         )
       })}
     </div>
@@ -4156,8 +4205,7 @@ function ShareInSheet ({ open, shared, spaces, activeId, onClose, onSave }) {
         <div style={{ display: 'flex', gap: 6, overflowX: 'auto', padding: `${sp.xs}px 0 ${sp.sm}px` }}>
           {spaces.map((s) => {
             const on = s.groupId === groupId
-            return <button key={s.groupId} onClick={() => setGroupId(s.groupId)} aria-pressed={on}
-              style={{ flexShrink: 0, padding: '4px 12px', borderRadius: 999, cursor: 'pointer', fontSize: 13, fontFamily: FONT, background: on ? c.primary : 'none', color: on ? c.text.onPrimary : c.text.secondary, border: `1px solid ${on ? c.primary : c.border}` }}>{s.name}</button>
+            return <Choice key={s.groupId} on={on} onClick={() => setGroupId(s.groupId)}>{s.name}</Choice>
           })}
         </div>
       ) : null}
@@ -4197,7 +4245,7 @@ function LabelsSheet ({ open, list, allLabels, onClose, onSave }) {
               const on = has(l)
               return (
                 <button key={l} aria-pressed={on} disabled={!on && full} onClick={() => toggle(l)}
-                  style={{ display: 'flex', alignItems: 'center', gap: 4, maxWidth: '100%', padding: '6px 12px', borderRadius: 999, cursor: 'pointer', fontSize: 14, fontFamily: FONT, background: on ? c.primary : 'none', color: on ? c.text.onPrimary : c.text.secondary, border: `1px solid ${on ? c.primary : c.border}`, opacity: !on && full ? 0.4 : 1 }}>
+                  style={{ display: 'flex', alignItems: 'center', gap: 4, maxWidth: '100%', padding: '6px 12px', borderRadius: 999, cursor: 'pointer', fontSize: 14, fontFamily: FONT, background: on ? c.primary : 'none', color: on ? c.text.onPrimary : c.text.secondary, border: `1px solid ${on ? c.primary : c.edge}`, opacity: !on && full ? 0.4 : 1 }}>
                   {on ? <Check size={14} weight='bold' /> : null}
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{l}</span>
                 </button>
@@ -4220,12 +4268,12 @@ function LabelsSheet ({ open, list, allLabels, onClose, onSave }) {
 function ListViewSwitch ({ view, onChange, children }) {
   const btn = (v, label, Icon) => (
     <button onClick={() => onChange(v)} aria-label={label} aria-pressed={view === v}
-      style={{ width: 36, height: 32, display: 'flex', alignItems: 'center', justifyContent: 'center', border: 'none', borderRadius: r.sm, cursor: 'pointer', background: view === v ? c.surface.elevated : 'none', color: view === v ? c.text.primary : c.text.muted }}>
-      <Icon size={18} weight='regular' />
+      style={{ padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', border: 'none', background: 'none', cursor: 'pointer', color: view === v ? c.text.primary : c.text.muted }}>
+      <span style={{ width: 36, height: 32, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: r.sm, background: view === v ? c.surface.elevated : 'none' }}><Icon size={18} weight={view === v ? 'fill' : 'regular'} /></span>
     </button>
   )
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 2, padding: `${sp.xs}px ${sp.base}px ${sp.md}px` }}>
+    <div style={{ display: 'flex', alignItems: 'center', padding: `0 ${sp.md}px ${sp.xs}px ${sp.base}px` }}>
       <div style={{ flex: 1, minWidth: 0 }}>{children}</div>
       {btn('cards', 'Show as cards', SquaresFour)}
       {btn('rows', 'Show as rows', Rows)}
@@ -4419,7 +4467,7 @@ function ListCard ({ list, group, preview, groupId, members, lifted, target, onO
   return (
     <button data-card-id={list.id} data-card-group={group} onClick={onOpen} {...dragProps}
       onContextMenu={(e) => e.preventDefault()}
-      style={{ display: 'block', width: '100%', padding: 0, textAlign: 'left', cursor: 'pointer', borderRadius: r.lg, overflow: 'hidden', background: CARD_BG[color], border: target ? `2px solid ${c.primary}` : `1px solid ${color === 'default' ? c.border : 'transparent'}`, color: c.text.primary, fontFamily: FONT, WebkitTouchCallout: 'none', userSelect: 'none', position: 'relative', zIndex: lifted ? 50 : 'auto', boxShadow: lifted ? '0 12px 28px rgba(0,0,0,0.45)' : 'none' }}>
+      style={{ ...(color === 'default' ? null : CARD_TEXT), display: 'block', width: '100%', padding: 0, textAlign: 'left', cursor: 'pointer', borderRadius: r.lg, overflow: 'hidden', background: CARD_BG[color], border: target ? `2px solid ${c.primary}` : `1px solid ${color === 'default' ? c.border : 'transparent'}`, color: c.text.primary, fontFamily: FONT, WebkitTouchCallout: 'none', userSelect: 'none', position: 'relative', zIndex: lifted ? 50 : 'auto', boxShadow: lifted ? '0 12px 28px rgba(0,0,0,0.45)' : 'none' }}>
       <CardPhotos groupId={groupId} photos={isNote ? (preview?.photos || []) : []} />
       <div style={{ padding: `${sp.md}px ${sp.md}px ${sp.sm}px` }}>
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6 }}>
@@ -4439,13 +4487,13 @@ function ListCard ({ list, group, preview, groupId, members, lifted, target, onO
         {more > 0 ? <div style={{ marginTop: 4, fontSize: 12, color: c.text.muted }}>+ {more} more</div> : null}
         {labels.length ? (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: sp.sm }}>
-            {labels.map((x) => <span key={x} style={{ maxWidth: '100%', padding: '1px 8px', borderRadius: 999, border: `1px solid ${c.border}`, fontSize: 11, color: c.text.secondary, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x}</span>)}
+            {labels.map((x) => <span key={x} style={{ maxWidth: '100%', padding: '1px 8px', borderRadius: 999, border: `1px solid ${c.border}`, fontSize: 12, color: c.text.secondary, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x}</span>)}
           </div>
         ) : null}
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: sp.sm }}>
           <Icon size={14} color={cat.color} weight='regular' />
           <span style={{ flex: 1, fontSize: 12, color: c.text.muted }}>{isNote ? '' : done ? `${done} checked` : (total ? '' : 'Empty')}</span>
-          <AssigneeAvatar pubkey={list.assignee} members={members} size={20} />
+          <AssigneeAvatar pubkey={list.assignee} members={members} />
         </div>
       </div>
     </button>
@@ -4771,7 +4819,7 @@ function SuggestionBar ({ items, onPick }) {
   return (
     <div style={{ display: 'flex', gap: sp.sm, overflowX: 'auto', padding: `${sp.sm}px ${sp.base}px ${sp.md}px`, WebkitOverflowScrolling: 'touch' }}>
       {items.map((t) => (
-        <button key={t} onClick={() => onPick(t)} style={{ flexShrink: 0, padding: '7px 14px', borderRadius: r.full, border: `1px solid ${c.border}`, background: c.surface.input, color: c.text.secondary, fontSize: 14, fontWeight: 300, cursor: 'pointer', whiteSpace: 'nowrap' }}>{t}</button>
+        <button key={t} onClick={() => onPick(t)} style={{ flexShrink: 0, padding: '7px 14px', borderRadius: r.full, border: `1px solid ${c.edge}`, background: c.surface.input, color: c.text.secondary, fontSize: 14, fontWeight: 300, cursor: 'pointer', whiteSpace: 'nowrap' }}>{t}</button>
       ))}
     </div>
   )
@@ -4791,13 +4839,15 @@ function ComposerBar ({ value, onChange, onSubmit, placeholder, inputRef, disabl
   return (
     <div style={{ position: 'sticky', bottom: 0, padding: `${sp.sm}px ${sp.base}px calc(var(--pear-safe-bottom) + ${sp.sm}px)`, background: c.surface.base }}>
       {into ? (
-        <button onClick={into.onClear} aria-label={`Stop adding to ${into.label}`} style={{ display: 'flex', alignItems: 'center', gap: sp.xs, marginBottom: sp.sm, padding: '3px 8px', background: c.surface.input, color: c.text.secondary, border: `1px solid ${c.border}`, borderRadius: r.full, fontSize: 12, fontFamily: FONT, cursor: 'pointer' }}>
-          <span>Adding to {into.label}</span>
-          <X size={12} weight='bold' />
+        <button onClick={into.onClear} aria-label={`Stop adding to ${into.label}`} style={{ display: 'flex', alignItems: 'center', margin: `-${sp.sm}px 0 0`, padding: 0, background: 'none', border: 'none', cursor: 'pointer' }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: sp.xs, padding: '3px 8px', background: c.surface.input, color: c.text.secondary, border: `1px solid ${c.edge}`, borderRadius: r.full, fontSize: 12 }}>
+            Adding to {into.label}
+            <X size={12} weight='bold' />
+          </span>
         </button>
       ) : null}
       <div style={{ display: 'flex', gap: sp.sm }}>
-        <input ref={inputRef} value={value} onChange={(e) => onChange(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !disabled) onSubmit() }} placeholder={placeholder} disabled={!!disabled} style={{ flex: 1, padding: '12px 14px', background: c.surface.input, color: disabled ? c.text.muted : c.text.primary, border: `1px solid ${c.border}`, borderRadius: r.md, fontSize: 16, outline: 'none' }} />
+        <input ref={inputRef} value={value} onChange={(e) => onChange(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !disabled) onSubmit() }} placeholder={placeholder} disabled={!!disabled} style={{ flex: 1, padding: '12px 14px', background: c.surface.input, color: disabled ? c.text.muted : c.text.primary, border: `1px solid ${c.edge}`, borderRadius: r.md, fontSize: 16, outline: 'none' }} />
         {/* Without this the tap takes the focus from the box, and the keyboard closes. */}
         <button onMouseDown={(e) => e.preventDefault()} onClick={onSubmit} disabled={!!disabled} aria-label='Add' style={{ width: 46, borderRadius: r.md, border: 'none', background: disabled ? c.surface.input : c.primary, color: disabled ? c.text.muted : c.text.onPrimary, cursor: disabled ? 'default' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Plus size={22} weight='bold' /></button>
       </div>
@@ -4808,11 +4858,11 @@ function ComposerBar ({ value, onChange, onSubmit, placeholder, inputRef, disabl
 // List-detail header: back to the overview, list name, and a list-options button.
 function DetailHeader ({ title, assignee, members, onBack, onOptions }) {
   return (
-    <header style={{ display: 'flex', alignItems: 'center', gap: sp.sm, padding: `calc(var(--pear-safe-top) + ${sp.md}px) ${sp.base}px ${sp.md}px`, borderBottom: `1px solid ${c.border}`, background: c.surface.base, position: 'sticky', top: 0, zIndex: 5 }}>
-      <button onClick={onBack} aria-label='Back to lists' style={{ width: 36, height: 36, background: 'none', border: 'none', color: c.text.secondary, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><CaretLeft size={24} weight='regular' /></button>
+    <header style={{ display: 'flex', alignItems: 'center', gap: sp.sm, padding: `calc(var(--pear-safe-top) + ${sp.sm}px) ${sp.md}px ${sp.sm}px`, borderBottom: `1px solid ${c.border}`, background: c.surface.base, position: 'sticky', top: 0, zIndex: 5 }}>
+      <button onClick={onBack} aria-label='Back to lists' style={{ width: 44, height: 44, padding: 0, background: 'none', border: 'none', color: c.text.secondary, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><CaretLeft size={24} weight='regular' /></button>
       <h1 style={{ flex: 1, textAlign: 'center', fontSize: 20, fontWeight: 400, margin: 0, color: c.text.primary, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{title}</h1>
       <span style={{ display: 'flex', alignItems: 'center', gap: sp.xs }}>
-        <AssigneeAvatar pubkey={assignee} members={members} size={22} />
+        <AssigneeAvatar pubkey={assignee} members={members} />
         <IconButton label='List options' onClick={onOptions}><DotsThree size={22} weight='bold' /></IconButton>
       </span>
     </header>
@@ -4848,7 +4898,7 @@ function ListOptionsSheet ({ open, list, members, selfPubkey, canReset, checkedC
       <ColorSwatches value={normalizeColor(list.color)} onChange={onColor} />
       <Row onClick={onLabels}><span style={{ flex: 1, textAlign: 'left' }}>Labels</span><span style={{ color: c.text.secondary, fontSize: 14, maxWidth: '55%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{normalizeLabels(list.labels).join(', ') || 'None'}</span><Tag size={18} color={c.text.secondary} weight='regular' /></Row>
       <Row onClick={onCategory}><span style={{ flex: 1, textAlign: 'left' }}>Category</span><CatIcon size={18} color={cat.color} weight='regular' /><span style={{ color: c.text.secondary, fontSize: 14 }}>{cat.label}</span></Row>
-      <Row onClick={onAssign}><span style={{ flex: 1, textAlign: 'left' }}>Assign to…</span><AssigneeAvatar pubkey={list.assignee} members={members} size={22} /></Row>
+      <Row onClick={onAssign}><span style={{ flex: 1, textAlign: 'left' }}>Assign to…</span><AssigneeAvatar pubkey={list.assignee} members={members} /></Row>
       {list.kind === 'chore' ? <Row onClick={onNotify}><span style={{ flex: 1, textAlign: 'left' }}>Notify when completed</span><span style={{ color: c.text.secondary, fontSize: 14 }}>{notifyModeOf(effectiveNotifyMode(list)).label}</span></Row> : null}
       {list.kind !== 'note' ? <Row onClick={onToggleByReminder}><span style={{ flex: 1, textAlign: 'left' }}>Group by reminder</span><span style={{ color: c.text.secondary, fontSize: 14 }}>{byReminder ? 'On' : 'Off'}</span></Row> : null}
       {grouped ? <Row onClick={onToggleCollapseAll}><span style={{ flex: 1, textAlign: 'left' }}>{allCollapsed ? `Expand all ${groupNoun}s` : `Collapse all ${groupNoun}s`}</span></Row> : null}
@@ -5153,10 +5203,10 @@ function photoStatsText (st) {
 function Setting ({ title, about, aboutLink, control, extra, first, alignTop, onAbout }) {
   return (
     <div style={{ display: 'flex', alignItems: alignTop ? 'flex-start' : 'center', justifyContent: 'space-between', gap: sp.base, padding: `${sp.md}px 0`, borderTop: first ? 'none' : `1px solid ${c.divider}` }}>
-      <span style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, gap: 4 }}>
+      <span style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, gap: sp.sm }}>
         <span style={{ display: 'flex', alignItems: 'center', gap: sp.sm, minHeight: 28 }}>
           <span style={{ color: c.text.primary, fontSize: 16, fontWeight: 300 }}>{title}</span>
-          {about ? <button onClick={() => onAbout?.({ title, body: about, link: aboutLink })} aria-label={`About ${title}`} style={{ display: 'inline-flex', alignItems: 'center', background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: c.text.muted }}><Info size={16} weight='regular' /></button> : null}
+          {about ? <button onClick={() => onAbout?.({ title, body: about, link: aboutLink })} aria-label={`About ${title}`} style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', margin: '-8px -14px', background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: c.text.muted }}><Info size={16} weight='regular' /></button> : null}
         </span>
         {extra}
       </span>
@@ -5172,26 +5222,13 @@ function Setting ({ title, about, aboutLink, control, extra, first, alignTop, on
 // same as the Cancel or OK button. The keyboard focus stays inside until it closes.
 function PopUp ({ title, text, extra = null, busy = false, confirmLabel, danger = false, onConfirm, onClose, closeLabel = 'Cancel' }) {
   const close = busy ? null : onClose
-  useBackLayer(!!close, close)
   const card = useRef(null)
-  useEffect(() => {
-    const before = document.activeElement
-    card.current?.focus({ preventScroll: true })
-    return () => { if (before?.isConnected) before.focus?.({ preventScroll: true }) }
-  }, [])
-  const onKeyDown = (e) => {
-    if (e.key === 'Escape' && close) { e.stopPropagation(); close() }
-    if (e.key !== 'Tab') return
-    const buttons = [...card.current.querySelectorAll('button')]
-    const at = buttons.indexOf(document.activeElement)
-    e.preventDefault()
-    buttons[(at + (e.shiftKey ? buttons.length - 1 : 1)) % buttons.length]?.focus()
-  }
+  useBackLayer(true, close, card)
   // The narrow padding lets "Open Settings" fit on a small phone.
   const button = { minHeight: 48, padding: '12px 8px' }
   return (
     <div data-testid='pop-up' onClick={(e) => { if (e.target === e.currentTarget) close?.() }} style={{ position: 'fixed', inset: 0, zIndex: 300, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.6)', padding: sp.lg }}>
-      <div ref={card} tabIndex={-1} role='alertdialog' aria-modal='true' aria-label={title} aria-describedby='pop-up-text' onKeyDown={onKeyDown}
+      <div ref={card} tabIndex={-1} role='alertdialog' aria-modal='true' aria-label={title} aria-describedby='pop-up-text'
         style={{ background: c.surface.elevated, borderRadius: r.lg, padding: sp.lg, maxWidth: 400, width: '100%', maxHeight: '85dvh', overflowY: 'auto', border: `1px solid ${c.divider}`, textAlign: 'center', outline: 'none' }}>
         {busy && (
           <span data-testid='pop-up-spinner' style={{ width: 28, height: 28, borderRadius: '50%', display: 'inline-block', marginBottom: sp.md,
@@ -5320,7 +5357,7 @@ function SeederBackup ({ onAbout, about }) {
             <span style={{ display: 'flex', gap: sp.sm }}>
               <input value={link} onChange={(e) => setLink(e.target.value)} placeholder='Paste the seeder link' aria-label='Seeder pairing link'
                 autoCapitalize='none' autoCorrect='off' spellCheck={false} autoFocus
-                style={{ flex: 1, minWidth: 0, padding: '8px 10px', borderRadius: r.md, border: `1px solid ${c.divider}`, background: c.surface.input, color: c.text.primary, fontSize: 13 }} />
+                style={{ flex: 1, minWidth: 0, padding: '8px 10px', borderRadius: r.md, border: `1px solid ${c.edge}`, background: c.surface.input, color: c.text.primary, fontSize: 13 }} />
               <button disabled={busy || !link.trim()} onClick={() => pair(link)}
                 style={{ padding: '8px 16px', flexShrink: 0, borderRadius: r.md, border: `1px solid ${c.primary}`, background: 'transparent', color: c.primary, fontSize: 14, cursor: 'pointer', opacity: busy || !link.trim() ? 0.5 : 1 }}>Pair</button>
             </span>
@@ -5659,11 +5696,11 @@ function ProfileView ({ profile, theme, onTheme, autoCollapse, onAutoCollapse, s
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: 'flex', gap: sp.sm }}>
             <input value={name} maxLength={64} onChange={(e) => setName(e.target.value)} placeholder='Your name'
-              style={{ flex: 1, minWidth: 0, padding: '10px 12px', background: c.surface.input, color: c.text.primary, border: `1px solid ${c.border}`, borderRadius: r.md, fontSize: 16, outline: 'none' }} />
+              style={{ flex: 1, minWidth: 0, padding: '10px 12px', background: c.surface.input, color: c.text.primary, border: `1px solid ${c.edge}`, borderRadius: r.md, fontSize: 16, outline: 'none' }} />
             <button onClick={saveName} disabled={busy || !nameDirty}
               style={{ padding: '0 16px', flexShrink: 0, borderRadius: r.md, border: 'none', background: c.primary, color: c.text.onPrimary, fontSize: 14, cursor: 'pointer', opacity: busy || !nameDirty ? 0.5 : 1 }}>Save</button>
           </div>
-          <div style={{ display: 'flex', gap: sp.base, marginTop: 6 }}>
+          <div style={{ display: 'flex', gap: sp.base, marginBottom: -sp.md }}>
             <button onClick={() => openFilePicker(fileRef)} disabled={busy}
               style={{ background: 'none', border: 'none', padding: 0, color: c.text.muted, fontSize: 12, cursor: 'pointer' }}>{hasAvatar ? 'Change photo' : 'Add photo'}</button>
             {hasAvatar ? <button onClick={() => commitAvatar(null)} disabled={busy}
@@ -5679,32 +5716,32 @@ function ProfileView ({ profile, theme, onTheme, autoCollapse, onAutoCollapse, s
           Aisles were one seven-row group and are split so each reads as one topic.
           Photo storage is a readout about this phone's disk, so it sits with Backup. */}
       <Collapsible title='Notifications' icon={BellRinging} {...sect('notifications')} maxHeight={900}>
-        <Setting onAbout={setInfo} first title='Notifications' about={ABOUT.Notifications} control={<Toggle on={notif} onChange={toggleNotif} />} />
+        <Setting onAbout={setInfo} first title='Notifications' about={ABOUT.Notifications} control={<Toggle label='Notifications' on={notif} onChange={toggleNotif} />} />
         <Setting onAbout={setInfo} title='Daily reminder' about={ABOUT['Daily reminder']} alignTop
           extra={reminder.enabled
             // No "Every day at" label: the title already says daily, so the time
             // on its own is unambiguous (Tim's call).
             ? <button onClick={() => setPickTime(true)} aria-label='Daily reminder time'
-                style={{ alignSelf: 'flex-start', background: c.surface.input, color: c.text.primary, border: `1px solid ${c.border}`, borderRadius: r.sm, padding: '7px 14px', fontSize: 13, fontFamily: FONT, cursor: 'pointer' }}>{reminderTime}</button>
+                style={{ alignSelf: 'flex-start', background: c.surface.input, color: c.text.primary, border: `1px solid ${c.edge}`, borderRadius: r.sm, padding: '7px 14px', fontSize: 13, fontFamily: FONT, cursor: 'pointer' }}>{reminderTime}</button>
             : null}
-          control={<Toggle on={reminder.enabled} onChange={(v) => saveReminder({ ...reminder, enabled: v })} />} />
+          control={<Toggle label='Daily reminder' on={reminder.enabled} onChange={(v) => saveReminder({ ...reminder, enabled: v })} />} />
         {bgSyncSupported ? <Setting onAbout={setInfo} title='Background Sync' about={ABOUT['Background Sync']} alignTop={bgSync && bgSyncLimited}
           extra={bgSync && bgSyncLimited ? <span style={{ color: c.text.secondary, fontSize: 13, fontWeight: 300, lineHeight: 1.45 }}>Android stops this after about 6 hours unless you open PearList.</span> : null}
-          control={<Toggle on={bgSync} onChange={toggleBgSync} />} /> : null}
+          control={<Toggle label='Background Sync' on={bgSync} onChange={toggleBgSync} />} /> : null}
       </Collapsible>
       <Collapsible title='Lists' icon={ListChecks} {...sect('lists')} maxHeight={900}>
         <Setting onAbout={setInfo} first title='Checked items last' about={ABOUT['Checked items last']}
-          control={<Toggle on={sinkChecked !== false} onChange={(v) => onSinkChecked(v)} />} />
+          control={<Toggle label='Checked items last' on={sinkChecked !== false} onChange={(v) => onSinkChecked(v)} />} />
         <Setting onAbout={setInfo} title='Clear when checked' about={ABOUT['Clear when checked']}
-          control={<Toggle on={!!clearOnChecked} onChange={(v) => onClearOnChecked(v)} />} />
+          control={<Toggle label='Clear when checked' on={!!clearOnChecked} onChange={(v) => onClearOnChecked(v)} />} />
         <Setting onAbout={setInfo} title='Ask how many' about={ABOUT['Ask how many']}
-          control={<Toggle on={askQty !== false} onChange={(v) => onAskQty(v)} />} />
+          control={<Toggle label='Ask how many' on={askQty !== false} onChange={(v) => onAskQty(v)} />} />
         <Setting onAbout={setInfo} title='All done pop-up' about={ABOUT['All done pop-up']}
-          control={<Toggle on={allDonePrompt !== false} onChange={(v) => onAllDonePrompt(v)} />} />
+          control={<Toggle label='All done pop-up' on={allDonePrompt !== false} onChange={(v) => onAllDonePrompt(v)} />} />
       </Collapsible>
       <Collapsible title='Aisles' icon={ShoppingCart} {...sect('aisles')} maxHeight={900}>
         <Setting onAbout={setInfo} first title='Tidy finished aisles' about={ABOUT['Tidy finished aisles']}
-          control={<Toggle on={!!autoCollapse} onChange={(v) => onAutoCollapse(v)} />} />
+          control={<Toggle label='Tidy finished aisles' on={!!autoCollapse} onChange={(v) => onAutoCollapse(v)} />} />
         <Setting onAbout={setInfo} title='Learned aisles' about={ABOUT['Learned Aisles']}
           extra={learned ? <span style={{ color: c.text.muted, fontSize: 12, lineHeight: 1.35 }}>Remembering {learned} item{learned > 1 ? 's' : ''}.</span> : null}
           control={<button onClick={clearLearned} disabled={!learned} aria-label='Clear learned aisles' style={{ width: 40, height: 40, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: r.md, border: 'none', background: 'none', color: learned ? c.error : c.text.muted, cursor: learned ? 'pointer' : 'default', opacity: learned ? 1 : 0.4 }}><Trash size={20} weight='regular' /></button>} />
@@ -5770,7 +5807,7 @@ function ProfileView ({ profile, theme, onTheme, autoCollapse, onAutoCollapse, s
       <Collapsible title='Connection' icon={Broadcast} {...sect('connection')}>
         <Setting onAbout={setInfo} first title='Connect Anywhere' about={ABOUT['Connect Anywhere']}
           extra={relayStats ? <span style={{ color: c.text.muted, fontSize: 12, lineHeight: 1.35 }}>{relaySummary(relayStats, relayOn)}</span> : null}
-          control={<Toggle on={relayOn} onChange={toggleRelay} />} />
+          control={<Toggle label='Connect Anywhere' on={relayOn} onChange={toggleRelay} />} />
         <SeederBackup onAbout={setInfo} about={ABOUT['Seeder backup']} />
       </Collapsible>
       {/* CLOSING THIS DOES NOT CANCEL THE PAIRING, and that is deliberate.
@@ -5885,7 +5922,7 @@ function CopyField ({ value, hint }) {
       <div style={{
         display: 'flex', alignItems: 'center', gap: sp.sm,
         background: c.surface.card, border: `1px solid ${c.border}`,
-        borderRadius: r.lg, padding: `${sp.sm + 2}px ${sp.md}px`,
+        borderRadius: r.lg, padding: `0 ${sp.md}px`,
         minHeight: DONATE_OPTION_MIN_H, boxSizing: 'border-box',
       }}>
         <span style={{
@@ -5896,7 +5933,7 @@ function CopyField ({ value, hint }) {
           flexShrink: 0, background: 'transparent', border: 'none', cursor: 'pointer',
           fontFamily: FONT, fontSize: 13, fontWeight: 400,
           color: copied ? c.success : c.primary,
-          display: 'flex', alignItems: 'center', gap: 4,
+          display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4,
         }}>
           {copied ? <><CheckCircle size={14} weight='fill' /> Copied</> : 'Copy'}
         </button>
@@ -5925,7 +5962,7 @@ function LightningWalletModal ({ open, detected = false, onClose }) {
     display: 'flex', alignItems: 'center', justifyContent: 'center', gap: sp.sm,
   }
   return (
-    <BottomSheet open={open} onClose={onClose}>
+    <BottomSheet open={open} onClose={onClose} label='Bitcoin Lightning'>
       <div style={{ fontSize: 18, fontWeight: 400, color: c.text.primary, marginBottom: sp.xs + 2, textAlign: 'center', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: sp.sm, fontFamily: FONT }}>
         <Lightning size={18} weight='thin' /> Bitcoin Lightning <Lightning size={18} weight='thin' />
       </div>
@@ -6002,7 +6039,7 @@ function QtySheet ({ open, start = 1, onCommit }) {
   const committed = useRef(false)
   useEffect(() => { if (open) { setQty(start); committed.current = false } }, [open])
   const commit = () => { if (committed.current) return; committed.current = true; onCommit(qty) }
-  const stepBtn = { width: 48, height: 48, borderRadius: r.md, border: `1px solid ${c.border}`, background: c.surface.input, color: c.text.primary, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }
+  const stepBtn = { width: 48, height: 48, borderRadius: r.md, border: `1px solid ${c.edge}`, background: c.surface.input, color: c.text.primary, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }
   return (
     <BottomSheet open={open} onClose={commit} title='How many?'>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: sp.lg, margin: `${sp.sm}px 0 ${sp.lg}px` }}>
@@ -6024,7 +6061,7 @@ function QtySheet ({ open, start = 1, onCommit }) {
 const FIELD_LABEL_W = 74
 const WEEKDAY_LETTERS = ['S', 'M', 'T', 'W', 'T', 'F', 'S']
 const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
-const REPEAT_STEP = { width: 34, height: 34, flexShrink: 0, borderRadius: '50%', border: `1px solid ${c.border}`, background: c.surface.input, color: c.text.primary, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0 }
+const REPEAT_STEP = { width: 44, height: 44, flexShrink: 0, borderRadius: '50%', border: `1px solid ${c.edge}`, background: c.surface.input, color: c.text.primary, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0 }
 
 // The row stores an absolute epoch, and the picker deals in the same, so a
 // reminder set by someone in another timezone fires at the same INSTANT
@@ -6094,7 +6131,7 @@ function ItemPhotoField ({ groupId, item, onView, onChanged }) {
   return (
     <>
       <button onClick={() => { if (!busy) { setHint(null); setMenu(true) } }} disabled={busy} aria-label={photo ? 'Photo options' : 'Add photo'}
-        style={{ width: 48, flexShrink: 0, alignSelf: 'stretch', padding: 0, border: `1px solid ${c.border}`, borderRadius: r.md, background: c.surface.input, overflow: 'hidden', cursor: busy ? 'default' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', color: c.text.muted, opacity: busy ? 0.5 : 1 }}>
+        style={{ width: 48, flexShrink: 0, alignSelf: 'stretch', padding: 0, border: `1px solid ${c.edge}`, borderRadius: r.md, background: c.surface.input, overflow: 'hidden', cursor: busy ? 'default' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', color: c.text.muted, opacity: busy ? 0.5 : 1 }}>
         {busy ? <Spinner size={20} />
           : photo ? (thumb ? <img src={thumb} alt='' style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} /> : <ImageIcon size={22} weight='regular' />)
           : <Camera size={22} weight='regular' />}
@@ -6169,32 +6206,32 @@ function ItemSheet ({ open, item, groupId, onViewPhoto, onPhotoChanged, kind, no
           {isGrocery ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: sp.md }}>
               <span style={{ color: c.text.secondary, fontSize: 14, width: 70 }}>Quantity</span>
-              <button onClick={() => setQty((q) => Math.max(1, q - 1))} style={{ width: 36, height: 36, borderRadius: r.md, border: `1px solid ${c.border}`, background: c.surface.input, color: c.text.primary, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Minus size={18} weight='bold' /></button>
+              <button onClick={() => setQty((q) => Math.max(1, q - 1))} aria-label='Decrease' style={{ width: 44, height: 44, borderRadius: r.md, border: `1px solid ${c.edge}`, background: c.surface.input, color: c.text.primary, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Minus size={18} weight='bold' /></button>
               <span style={{ fontFamily: MONO, fontSize: 16, color: c.text.primary, minWidth: 24, textAlign: 'center' }}>{qty}</span>
-              <button onClick={() => setQty((q) => q + 1)} style={{ width: 36, height: 36, borderRadius: r.md, border: `1px solid ${c.border}`, background: c.surface.input, color: c.text.primary, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Plus size={18} weight='bold' /></button>
+              <button onClick={() => setQty((q) => q + 1)} aria-label='Increase' style={{ width: 44, height: 44, borderRadius: r.md, border: `1px solid ${c.edge}`, background: c.surface.input, color: c.text.primary, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Plus size={18} weight='bold' /></button>
             </div>
           ) : null}
-          <button onClick={() => setPicking(true)} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: sp.md, padding: '12px 14px', background: c.surface.input, border: `1px solid ${c.border}`, borderRadius: r.md, cursor: 'pointer' }}>
+          <button onClick={() => setPicking(true)} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: sp.md, padding: '12px 14px', background: c.surface.input, border: `1px solid ${c.edge}`, borderRadius: r.md, cursor: 'pointer' }}>
             <span style={{ color: c.text.secondary, fontSize: 14 }}>Assigned to</span>
             <span style={{ display: 'flex', alignItems: 'center', gap: sp.sm, color: c.text.primary, fontSize: 15 }}>
-              {assignees.length ? <AvatarStack keys={assignees} members={members} size={22} /> : null}
+              {assignees.length ? <AvatarStack keys={assignees} members={members} /> : null}
               {assignees.length > 1 ? `${assignees.length} people` : memberLabel(members, assignees[0] || null, selfPubkey)}
               <CaretRight size={16} color={c.text.muted} weight='regular' />
             </span>
           </button>
           {/* Each person's own tick on a chore given to several people. */}
           {mates.length > 1 ? (
-            <div style={{ display: 'flex', flexDirection: 'column', background: c.surface.input, border: `1px solid ${c.border}`, borderRadius: r.md, padding: `0 ${sp.md}px` }}>
+            <div style={{ display: 'flex', flexDirection: 'column', background: c.surface.input, border: `1px solid ${c.edge}`, borderRadius: r.md, padding: `0 ${sp.md}px` }}>
               {[...mates].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)).map((row, i) => (
                 <div key={row.id} style={{ display: 'flex', alignItems: 'center', gap: sp.md, padding: `${sp.sm}px 0`, borderTop: i ? `1px solid ${c.divider}` : 'none' }}>
                   <AssigneeAvatar pubkey={row.assignee} members={members} size={26} />
                   <span style={{ flex: 1, minWidth: 0, color: row.checked ? c.text.muted : c.text.primary, fontSize: 15, fontWeight: 300, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{memberLabel(members, row.assignee, selfPubkey)}</span>
-                  <button onClick={() => onToggleCopy?.(row)} data-haptic={row.checked ? 'light' : 'success'} aria-label={row.checked ? 'mark not done' : 'mark done'} style={{ width: 26, height: 26, flexShrink: 0, borderRadius: '50%', border: `2px solid ${row.checked ? c.primary : c.text.muted}`, background: row.checked ? c.primary : 'transparent', color: c.text.onPrimary, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0 }}>{row.checked ? <Check size={15} weight='bold' /> : null}</button>
+                  <button onClick={() => onToggleCopy?.(row)} data-haptic={row.checked ? 'light' : 'success'} role='checkbox' aria-checked={!!row.checked} aria-label={memberLabel(members, row.assignee, selfPubkey)} style={{ margin: `-2px -${sp.md}px -2px 0`, padding: 0, flexShrink: 0, background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><TickCircle on={!!row.checked} size={26} /></button>
                 </div>
               ))}
             </div>
           ) : null}
-          <button onClick={() => setPickingAisle(true)} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: sp.md, padding: '12px 14px', background: c.surface.input, border: `1px solid ${c.border}`, borderRadius: r.md, cursor: 'pointer' }}>
+          <button onClick={() => setPickingAisle(true)} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: sp.md, padding: '12px 14px', background: c.surface.input, border: `1px solid ${c.edge}`, borderRadius: r.md, cursor: 'pointer' }}>
             <span style={{ color: c.text.secondary, fontSize: 14 }}>{nounLabel}</span>
             <span style={{ display: 'flex', alignItems: 'center', gap: sp.sm, color: c.text.primary, fontSize: 15 }}>
               {category || (isGrocery ? aisles.FALLBACK : 'None')}
@@ -6207,10 +6244,10 @@ function ItemSheet ({ open, item, groupId, onViewPhoto, onPhotoChanged, kind, no
           <div style={{ display: 'flex', alignItems: 'center', gap: sp.sm }}>
             <span style={{ color: c.text.secondary, fontSize: 14, width: FIELD_LABEL_W, flexShrink: 0 }}>Remind</span>
             <button onClick={() => setPickWhen(true)} aria-label='Reminder time'
-              style={{ flex: 1, minWidth: 0, padding: '10px 12px', textAlign: 'left', background: c.surface.input, color: remindAt ? c.text.primary : c.text.muted, border: `1px solid ${c.border}`, borderRadius: r.md, fontSize: 15, fontWeight: 300, fontFamily: FONT, cursor: 'pointer' }}>
+              style={{ flex: 1, minWidth: 0, padding: '10px 12px', textAlign: 'left', background: c.surface.input, color: remindAt ? c.text.primary : c.text.muted, border: `1px solid ${c.edge}`, borderRadius: r.md, fontSize: 15, fontWeight: 300, fontFamily: FONT, cursor: 'pointer' }}>
               {remindAt ? whenLabel(shownAt) : 'Never'}
             </button>
-            {remindAt ? <button onClick={() => setRemindAt(null)} aria-label='Clear reminder' style={{ width: 46, flexShrink: 0, height: 42, borderRadius: r.md, border: `1px solid ${c.border}`, background: c.surface.input, color: c.error, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Trash size={18} weight='regular' /></button> : null}
+            {remindAt ? <button onClick={() => setRemindAt(null)} aria-label='Clear reminder' style={{ width: 46, flexShrink: 0, height: 42, borderRadius: r.md, border: `1px solid ${c.edge}`, background: c.surface.input, color: c.error, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Trash size={18} weight='regular' /></button> : null}
           </div>
           {remindAt && !repeat && remindAt <= Date.now()
             ? <span style={{ color: c.error, fontSize: 12, marginTop: -6 }}>That time has already passed, so nothing would fire. Pick a later one.</span>
@@ -6221,7 +6258,7 @@ function ItemSheet ({ open, item, groupId, onViewPhoto, onPhotoChanged, kind, no
           <div style={{ display: 'flex', alignItems: 'center', gap: sp.sm }}>
             <span style={{ color: c.text.secondary, fontSize: 14, width: FIELD_LABEL_W, flexShrink: 0 }}>Repeats</span>
             <select value={mode} onChange={(e) => setMode(e.target.value)} aria-label='Repeats'
-              style={{ flex: 1, minWidth: 0, padding: '10px 12px', background: c.surface.input, color: repeat ? c.text.primary : c.text.muted, border: `1px solid ${c.border}`, borderRadius: r.md, fontSize: 15, fontWeight: 300, fontFamily: FONT, outline: 'none' }}>
+              style={{ flex: 1, minWidth: 0, padding: '10px 12px', background: c.surface.input, color: repeat ? c.text.primary : c.text.muted, border: `1px solid ${c.edge}`, borderRadius: r.md, fontSize: 15, fontWeight: 300, fontFamily: FONT, outline: 'none' }}>
               <option value=''>Never</option>
               <option value='daily'>Every day</option>
               <option value='weekly'>Every week</option>
@@ -6231,13 +6268,13 @@ function ItemSheet ({ open, item, groupId, onViewPhoto, onPhotoChanged, kind, no
             </select>
           </div>
           {mode === 'every' ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: sp.sm, marginTop: -6, paddingLeft: FIELD_LABEL_W + sp.sm }}>
-              <span style={{ color: c.text.secondary, fontSize: 14 }}>Every</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: sp.sm, marginTop: -6 }}>
+              <span style={{ color: c.text.secondary, fontSize: 14, width: FIELD_LABEL_W, flexShrink: 0 }}>Every</span>
               <button onClick={() => setEvery((n) => Math.max(2, n - 1))} aria-label='Fewer' style={REPEAT_STEP}><Minus size={16} weight='bold' /></button>
               <span style={{ minWidth: 22, textAlign: 'center', color: c.text.primary, fontSize: 15 }}>{every}</span>
               <button onClick={() => setEvery((n) => Math.min(99, n + 1))} aria-label='More' style={REPEAT_STEP}><Plus size={16} weight='bold' /></button>
               <select value={unit} onChange={(e) => setUnit(e.target.value)} aria-label='Repeat unit'
-                style={{ flex: 1, minWidth: 0, padding: '8px 10px', background: c.surface.input, color: c.text.primary, border: `1px solid ${c.border}`, borderRadius: r.md, fontSize: 15, fontFamily: FONT }}>
+                style={{ flex: 1, minWidth: 0, padding: '8px 10px', background: c.surface.input, color: c.text.primary, border: `1px solid ${c.edge}`, borderRadius: r.md, fontSize: 15, fontFamily: FONT }}>
                 <option value='daily'>days</option>
                 <option value='weekly'>weeks</option>
                 <option value='monthly'>months</option>
@@ -6245,13 +6282,13 @@ function ItemSheet ({ open, item, groupId, onViewPhoto, onPhotoChanged, kind, no
             </div>
           ) : null}
           {mode === 'days' ? (
-            <div role='group' aria-label='Repeat on' style={{ display: 'flex', justifyContent: 'space-between', gap: 4, marginTop: -6, paddingLeft: FIELD_LABEL_W + sp.sm }}>
+            <div role='group' aria-label='Repeat on' style={{ display: 'flex', justifyContent: 'space-between', gap: 2, marginTop: -6 }}>
               {WEEKDAY_LETTERS.map((letter, d) => {
                 const on = days.includes(d)
                 return (
                   <button key={d} aria-pressed={on} aria-label={WEEKDAY_NAMES[d]}
                     onClick={() => setDays((cur) => on ? cur.filter((x) => x !== d) : [...cur, d].sort((x, y) => x - y))}
-                    style={{ width: 34, height: 34, flexShrink: 0, borderRadius: '50%', border: `1px solid ${on ? c.primary : c.border}`, background: on ? c.primary : c.surface.input, color: on ? c.text.onPrimary : c.text.secondary, fontSize: 13, fontFamily: FONT, cursor: 'pointer', padding: 0 }}>{letter}</button>
+                    style={{ width: 44, height: 44, flexShrink: 1, minWidth: 0, borderRadius: '50%', border: `1px solid ${on ? c.primary : c.edge}`, background: on ? c.primary : c.surface.input, color: on ? c.text.onPrimary : c.text.secondary, fontSize: 13, fontFamily: FONT, cursor: 'pointer', padding: 0 }}>{letter}</button>
                 )
               })}
             </div>
@@ -6261,11 +6298,11 @@ function ItemSheet ({ open, item, groupId, onViewPhoto, onPhotoChanged, kind, no
             ? <span style={{ color: c.text.muted, fontSize: 12, marginTop: -6 }}>Done for now. Back on {new Date(item.nextDueAt).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })}.</span>
             : null}
           <textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder='Notes (optional)' rows={2} maxLength={2000}
-            style={{ width: '100%', padding: '12px 14px', background: c.surface.input, color: c.text.primary, border: `1px solid ${c.border}`, borderRadius: r.md, fontSize: 15, fontWeight: 300, fontFamily: FONT, outline: 'none', resize: 'vertical', minHeight: 44 }} />
+            style={{ width: '100%', padding: '12px 14px', background: c.surface.input, color: c.text.primary, border: `1px solid ${c.edge}`, borderRadius: r.md, fontSize: 15, fontWeight: 300, fontFamily: FONT, outline: 'none', resize: 'vertical', minHeight: 44 }} />
           <div style={{ display: 'flex', gap: sp.sm }}>
             <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder='Link (optional, e.g. store page)' inputMode='url' autoCapitalize='none' autoCorrect='off'
-              style={{ flex: 1, minWidth: 0, padding: '12px 14px', background: c.surface.input, color: c.text.primary, border: `1px solid ${c.border}`, borderRadius: r.md, fontSize: 15, fontWeight: 300, fontFamily: FONT, outline: 'none' }} />
-            {url.trim() ? <button onClick={() => openUrl(url.trim().match(/^https?:\/\//i) ? url.trim() : 'https://' + url.trim())} aria-label='Open link' style={{ width: 46, flexShrink: 0, borderRadius: r.md, border: `1px solid ${c.border}`, background: c.surface.input, color: c.accent, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><LinkIcon /></button> : null}
+              style={{ flex: 1, minWidth: 0, padding: '12px 14px', background: c.surface.input, color: c.text.primary, border: `1px solid ${c.edge}`, borderRadius: r.md, fontSize: 15, fontWeight: 300, fontFamily: FONT, outline: 'none' }} />
+            {url.trim() ? <button onClick={() => openUrl(url.trim().match(/^https?:\/\//i) ? url.trim() : 'https://' + url.trim())} aria-label='Open link' style={{ width: 46, flexShrink: 0, borderRadius: r.md, border: `1px solid ${c.edge}`, background: c.surface.input, color: c.accent, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><LinkIcon /></button> : null}
           </div>
           <Button disabled={saving || !text.trim()} style={{ opacity: saving || !text.trim() ? 0.5 : 1 }} onClick={async () => {
             if (saving || !text.trim()) return

@@ -16,28 +16,28 @@ export const colors = {
   error: v('error'), warn: v('warn'), success: v('success'), note: v('note'),
   text: { primary: v('text-primary'), secondary: v('text-secondary'), muted: v('text-muted'), onPrimary: v('text-on-primary') },
   surface: { base: v('surface-base'), card: v('surface-card'), elevated: v('surface-elevated'), input: v('surface-input') },
-  border: v('border'), divider: v('divider'), track: v('track'),
+  border: v('border'), edge: v('edge'), divider: v('divider'),
 }
 
 // Dark is the default (plain :root), matching the suite.
 const THEME_VARS = `
 :root, :root[data-theme="dark"]{
   --color-primary:#9FE15A; --color-primary-dark:#5BAF3A; --color-accent:#7ec4cf;
-  --color-error:#ef5350; --color-warn:#ffb74d; --color-success:#7ec77a; --color-note:#e3c766;
-  --color-text-primary:#f0f0f0; --color-text-secondary:#b0b0b0; --color-text-muted:#808080; --color-text-on-primary:#0a1f23;
+  --color-error:#f05a57; --color-warn:#ffb74d; --color-success:#7ec77a; --color-note:#e3c766;
+  --color-text-primary:#f0f0f0; --color-text-secondary:#b0b0b0; --color-text-muted:#8d8d8d; --color-text-on-primary:#0a1f23;
   --color-surface-base:#0d0d0d; --color-surface-card:#1a1a1a; --color-surface-elevated:#252525; --color-surface-input:#1c1c1c;
-  --color-border:#3a3a3a; --color-divider:#333333; --color-track:#4a4a4a;
+  --color-border:#3a3a3a; --color-edge:#6f6f6f; --color-divider:#333333;
   --card-red:#5a2a2a; --card-orange:#5c3b1c; --card-yellow:#575020; --card-green:#2f4a2a;
-  --card-teal:#1f4a47; --card-blue:#23405a; --card-purple:#3e2d55;
+  --card-teal:#1f4a47; --card-blue:#23405a; --card-purple:#3e2d55; --card-text:#c4c4c4;
 }
 :root[data-theme="light"]{
-  --color-primary:#5BAF3A; --color-primary-dark:#3F8A26; --color-accent:#3a8a99;
-  --color-error:#c62828; --color-warn:#b8730f; --color-success:#2e7d32; --color-note:#8a6a10;
-  --color-text-primary:#1a1916; --color-text-secondary:#4a4a4a; --color-text-muted:#7a7568; --color-text-on-primary:#ffffff;
+  --color-primary:#3e7627; --color-primary-dark:#3F8A26; --color-accent:#2c6f7b;
+  --color-error:#c62828; --color-warn:#945d0c; --color-success:#2c7730; --color-note:#8a6a10;
+  --color-text-primary:#1a1916; --color-text-secondary:#4a4a4a; --color-text-muted:#6e695e; --color-text-on-primary:#ffffff;
   --color-surface-base:#f7f5f0; --color-surface-card:#ffffff; --color-surface-elevated:#efece4; --color-surface-input:#f0ede8;
-  --color-border:#cbc6b8; --color-divider:#dcd8cc; --color-track:#c2bdaf;
+  --color-border:#cbc6b8; --color-edge:#8f866d; --color-divider:#dcd8cc;
   --card-red:#f6c9c4; --card-orange:#f7d9b5; --card-yellow:#f6eba8; --card-green:#d6eccb;
-  --card-teal:#c5e6df; --card-blue:#cddff0; --card-purple:#e0d3ef;
+  --card-teal:#c5e6df; --card-blue:#cddff0; --card-purple:#e0d3ef; --card-text:#4a4a4a;
 }`
 
 const RESET = `
@@ -53,7 +53,9 @@ html,body,#root{height:100%;margin:0}
 html,body,#root{background:var(--color-surface-base)}
 body{color:var(--color-text-primary);font-family:${FONT};font-weight:300;-webkit-font-smoothing:antialiased}
 input,textarea{-webkit-user-select:text;user-select:text;font-size:16px;font-family:${FONT};font-weight:300}
-button{font-family:${FONT};transition:transform 120ms cubic-bezier(0.2,0,0,1)}
+input::placeholder,textarea::placeholder{color:var(--color-text-muted);opacity:1}
+input,textarea,select{min-height:44px}
+button{min-width:44px;min-height:44px;font-family:${FONT};transition:transform 120ms cubic-bezier(0.2,0,0,1)}
 button:active{transform:scale(0.97)}
 @keyframes pearlist-spin{to{transform:rotate(360deg)}}
 @keyframes pearlist-pop{0%{transform:scale(0.7)}60%{transform:scale(1.12)}100%{transform:scale(1)}}
