@@ -11,6 +11,7 @@ const b4a = require('b4a')
 const sodium = require('sodium-universal')
 
 const { sameIdentityAsOwner, myDeviceKeys, listKey, itemKey, memberKey, LIST_RANGE, MEMBER_RANGE, itemRange, normalizeKind, normalizeNotifyMode, isMemberVisible, REVOKE_CAP, REVOKE_SELF_CAP, PROMOTE_CAP, allMembersSupportRevoke, allMembersSupportSelfRevoke, allMembersSupportPromote, isDigestCountable, sortDigestLists, digestText, isReminderPending, reminderTimes, MAX_SCHEDULED_REMINDERS, normalizeRepeat, effectiveChecked, nextDueAt, reminderTargetOf } = require('./listWire')
+const { datesOver } = require('./rowDates')
 const { scheduleOf, repeatRefinement } = require('./repeatTime')
 const { classifyAisle, normalizeAisle, sanitizeCustomAisle } = require('./aisles')
 const { planNoteSave, sortNoteRows } = require('./noteText')
@@ -631,7 +632,10 @@ async function publishMember (ctx, onlyGroupId) {
   for (const [groupId, base] of ctx.bases) {
     if (onlyGroupId && groupId !== onlyGroupId) continue
     if (!base.writable) continue
-    try { await ctx.append(groupId, { type: 'put', key, value: signRow(ctx, { ...value, gid: groupId }) }); published = true } catch {}
+    try {
+      const { updatedAt, after } = await readRow(base, key) || {}
+      await ctx.append(groupId, { type: 'put', key, value: signRow(ctx, { ...value, gid: groupId, updatedAt, after }) }); published = true
+    } catch {}
     // ARM THE MOMENT OUR ROW EXISTS, rather than waiting to be looked at.
     //
     // The catch-up in space:revocationStatus already arms, and it runs on the roster
@@ -671,11 +675,13 @@ async function armAfterPublish (ctx, groupId) {
   await armRevocation(ctx, groupId)
 }
 
-// Stamp authorship + a fresh updatedAt, then sign. Every write records the
+// Stamp authorship + fresh dates, then sign. Every write records the
 // CURRENT editor as pubkey (proves who made this edit; createdBy is preserved
-// by the caller spreading the existing row).
+// by the caller spreading the existing row). The dates of that row come along with it
+// and say what this one is written over. Never read them again here: the row at the key
+// can be newer by now than the one the caller changed.
 function signRow (ctx, value) {
-  return signValue({ ...value, pubkey: pubkeyHex(ctx), updatedAt: Date.now() }, ctx.identity.secretKey)
+  return signValue({ ...value, pubkey: pubkeyHex(ctx), ...datesOver(value) }, ctx.identity.secretKey)
 }
 
 async function putRow (ctx, groupId, key, value) {

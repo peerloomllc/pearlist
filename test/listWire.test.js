@@ -30,9 +30,9 @@ test('rejects a row signed by a key other than its pubkey field', () => {
   assert.equal(rowApplyDecision(itemKey('L', 'I'), r, null), 'reject')
 })
 
-test('rejects an updatedAt far in the future', () => {
+test('takes a row dated far in the future (test/clocks.test.js)', () => {
   const r = row({ updatedAt: Date.now() + 60 * 60 * 1000 })
-  assert.equal(rowApplyDecision(itemKey('L', 'I'), r, null), 'reject')
+  assert.equal(rowApplyDecision(itemKey('L', 'I'), r, null), 'accept')
 })
 
 test('last-writer-wins by updatedAt', () => {

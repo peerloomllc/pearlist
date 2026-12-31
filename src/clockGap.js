@@ -4,12 +4,12 @@
 // Two clocks differ when someone's entry is dated in the future, or when it is older than
 // one of mine that its writer had already seen. That says nothing about which one is wrong.
 //
-// Only looks: which entries count is decided in listWire.js and does not change here.
+// Only looks: which entries count is decided in rowDates.js and does not change here.
 
 const b4a = require('b4a')
 const { verifyValue } = require('@peerloom/core/records')
 
-const APART_MS = 5 * 60 * 1000 // the same 5 minutes as in listWire.js
+const APART_MS = 5 * 60 * 1000 // versions up to 1.1.25 ignore an entry this far ahead
 const AGREE_MS = 2 * 60 * 1000
 const RECENT_MS = 60 * 60 * 1000 // an older entry of mine may be from before the clock was set
 const MAX_STEPS = 30

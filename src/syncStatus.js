@@ -118,10 +118,8 @@ function clockNotice ({ offset, gaps, members, told }) {
   if (offset !== null) {
     if (Math.abs(offset) < CLOCK_OFF_MS) return { notice: null, told: {} }
     if (told.phone) return { notice: null, told }
-    const off = offset > 0
-      ? `${minutes(offset)} ahead. Changes you make here may not reach the others.`
-      : `${minutes(offset)} behind. Changes from the others may not show up here.`
-    return { notice: { title: "This phone's clock looks wrong", text: `It is ${off} Turn on automatic date and time in your phone's settings.` }, told: { phone: true } }
+    const off = `${minutes(offset)} ${offset > 0 ? 'ahead' : 'behind'}`
+    return { notice: { title: "This phone's clock looks wrong", text: `It is ${off}. Changes you make here may not reach the others. Turn on automatic date and time in your phone's settings.` }, told: { phone: true } }
   }
   const next = { ...told }
   for (const g of gaps) if (!g.ms) delete next[g.pubkey]

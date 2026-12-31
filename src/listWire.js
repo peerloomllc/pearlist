@@ -35,6 +35,9 @@
 // fallback skips catBy:'user' items, so a manual choice - including resting an
 // item under 'Other' on purpose - is never re-sorted. Also additive.
 //
+// `after` on any row is the date of the row it was written over (rowDates.js).
+// Additive: old versions store it and do not use it.
+//
 // Items are keyed by a content id, NOT by author, so ANY household member can
 // check / edit / delete ANY item (the shared-list UX). See pearlist
 // DECISIONS.md 2026-06-30. `pubkey` records the LAST editor and the signature
@@ -58,8 +61,8 @@
 
 const b4a = require('b4a')
 const { verifyValue } = require('@peerloom/core/records')
+const { isLater } = require('./rowDates')
 
-const FUTURE_TS_TOLERANCE_MS = 5 * 60 * 1000
 
 function listKey (listId) { return 'list:' + listId }
 function itemKey (listId, itemId) { return 'item:' + listId + ':' + itemId }
@@ -172,19 +175,13 @@ function rowApplyDecision (key, incoming, existing) {
   if (!incoming || typeof incoming !== 'object') return 'reject'
   if (typeof incoming.pubkey !== 'string') return 'reject'
   if (typeof incoming.updatedAt !== 'number') return 'reject'
-  if (incoming.updatedAt > Date.now() + FUTURE_TS_TOLERANCE_MS) return 'reject'
   if (!verifyValue(incoming)) return 'reject'
   if (key.startsWith('member:') && key.slice('member:'.length) !== incoming.pubkey) return 'reject'
 
   if (existing) {
     // No resurrection: once a key is a tombstone, reject every later write.
     if (existing.deleted === true) return 'reject'
-    if (typeof existing.updatedAt === 'number') {
-      if (incoming.updatedAt < existing.updatedAt) return 'reject'
-      // Deterministic tie-break on equal timestamps: higher signature wins, so
-      // every peer converges on the same value.
-      if (incoming.updatedAt === existing.updatedAt && String(incoming.sig) <= String(existing.sig)) return 'reject'
-    }
+    if (!isLater(incoming, existing)) return 'reject'
   }
   return 'accept'
 }
@@ -397,7 +394,7 @@ async function applyListOp (op, ctx) {
       }
       if (!allowed) return
       if (existing.deleted === true) return
-      if (typeof existing.updatedAt === 'number' && v.updatedAt <= existing.updatedAt) return
+      if (!isLater(v, existing)) return
       await view.put('space', v)
       if (v.deleted && !existing.deleted && typeof emit === 'function') { try { emit('space:deleted', { groupId }) } catch {} }
     }
@@ -807,4 +804,4 @@ function reminderTimes (item, now, max) {
 // fire. 32 leaves generous headroom, plus a slot for the daily digest.
 const MAX_SCHEDULED_REMINDERS = 32
 
-module.exports = { applyListOp, rowApplyDecision, sameIdentityAsOwner, myDeviceKeys, isSelfKey, listKey, itemKey, memberKey, LIST_RANGE, MEMBER_RANGE, itemRange, FUTURE_TS_TOLERANCE_MS, LIST_KINDS, normalizeKind, NOTIFY_MODES, normalizeNotifyMode, effectiveNotifyMode, isEvicted, isMemberVisible, writerKeyOf, REVOKE_CAP, REVOKE_SELF_CAP, PROMOTE_CAP, hasCap, allMembersSupportCap, allMembersSupportRevoke, allMembersSupportSelfRevoke, allMembersSupportPromote, isDigestCountable, sortDigestLists, digestText, reminderTargetOf, isReminderPending, reminderTimes, REMINDER_LOOKAHEAD, MAX_SCHEDULED_REMINDERS, REPEAT_KINDS, normalizeRepeat, periodStart, isRecurringOpen, effectiveChecked, nextDueAt }
+module.exports = { applyListOp, rowApplyDecision, sameIdentityAsOwner, myDeviceKeys, isSelfKey, listKey, itemKey, memberKey, LIST_RANGE, MEMBER_RANGE, itemRange, LIST_KINDS, normalizeKind, NOTIFY_MODES, normalizeNotifyMode, effectiveNotifyMode, isEvicted, isMemberVisible, writerKeyOf, REVOKE_CAP, REVOKE_SELF_CAP, PROMOTE_CAP, hasCap, allMembersSupportCap, allMembersSupportRevoke, allMembersSupportSelfRevoke, allMembersSupportPromote, isDigestCountable, sortDigestLists, digestText, reminderTargetOf, isReminderPending, reminderTimes, REMINDER_LOOKAHEAD, MAX_SCHEDULED_REMINDERS, REPEAT_KINDS, normalizeRepeat, periodStart, isRecurringOpen, effectiveChecked, nextDueAt }

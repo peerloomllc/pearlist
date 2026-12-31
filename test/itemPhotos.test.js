@@ -258,7 +258,7 @@ test('Undo brings an item back with everything it had, on both phones', async ()
   const { itemIds: [back] } = await h.A.call('item:restore', { ...at, itemIds: gone.itemIds })
   assert.notEqual(back, itemId, 'a deleted row never comes back, this is a new one')
 
-  const plain = ({ id, pubkey, sig, updatedAt, ...rest }) => rest // eslint-disable-line no-unused-vars
+  const plain = ({ id, pubkey, sig, updatedAt, after, ...rest }) => rest // eslint-disable-line no-unused-vars
   assert.deepEqual(plain(await rowOf(h.A, h.groupId, h.listId, back)), plain(before))
   assert.equal(before.catBy, undefined, 'an aisle the app chose is not turned into one a person chose')
   assert.equal(await until(async () => !!(await rowOf(h.B, h.groupId, h.listId, back))?.photo), true, 'it syncs')

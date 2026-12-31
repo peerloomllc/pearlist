@@ -2,6 +2,25 @@
 
 Append-only, newest on top. See Constitution §4.
 
+## 2026-12-30 - Which entry counts no longer depends on the reading phone's clock
+Tier: T3. Proposal approved by Tim 2026-12-30.
+Context: a row dated more than 5 minutes ahead was refused, judged by the clock of the
+phone that read it. So one phone could take a row that another refused, and a change made
+on a phone that runs behind lost against what it was written over.
+Decision: `src/rowDates.js`, the rule PearCare has. A row carries `after`, the date of the
+row it was written over, and counts as later than that one. Otherwise the later
+`updatedAt` counts, and on a tie the higher signature. No row is refused for its date;
+dates past 2100 count as 2100. Deleted stays deleted. Written over a row up to 4 minutes
+ahead, the new one is dated just after it, so versions up to 1.1.25 take it too.
+Where `after` comes from: the row the caller read and spread, never a second read while
+saving. With a second read, arming a space wrote its older copy over a group that was
+saved in between, and that copy counted as the later one.
+No capability flag: old versions store `after` and do not use it. Checked with 1.1.25: the
+same list with clocks up to 3 minutes apart; 20 minutes apart a 1.1.25 phone keeps its old
+answer until it is updated.
+Not solved: two people change the same row without seeing each other's change and one
+clock is wrong. The later date wins, the same on every phone.
+
 ## 2026-12-30 - Linking a phone asks first and shows the same number on both
 Tier: T3. Proposal approved by Tim 2026-12-29.
 Context: device linking is still switched off (`DEVICE_LINK_ENABLED`). This is the
