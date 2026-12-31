@@ -713,6 +713,7 @@ const INVITE_RE = /^(pear:\/\/pearlist\/join|https:\/\/peerloomllc\.com\/pearlis
 export default function Shell () {
   const webViewRef = useRef<any>(null)
   const [html, setHtml] = useState<string | null>(null)
+  const [webViewGen, setWebViewGen] = useState(0) // counting up mounts a new WebView
   const [statusBarStyle, setStatusBarStyle] = useState<'light-content' | 'dark-content'>('light-content')
   const webViewLoaded = useRef(false)
   const pendingDeeplink = useRef<{ url: string, start: boolean } | null>(null)
@@ -1229,11 +1230,20 @@ export default function Shell () {
       terminateWebViewRenderer().then((killed) => {
         // 0 means there was no renderer to kill (iOS, or the API declined), so
         // onRenderProcessGone will never fire and nothing would reload us.
-        if (killed === 0) webViewRef.current?.reload()
+        if (killed !== 0) return
+        if (Platform.OS === 'ios') newWebView()
+        else webViewRef.current?.reload()
       })
     }, WEBVIEW_FIRST_LOAD_TIMEOUT_MS)
     return () => clearTimeout(t)
   }, [html])
+
+  // iPhone: reload() would ask for PAGE_URL itself, which never loads, so a new WebView
+  // gets the page again (as in PearPetal).
+  const newWebView = () => {
+    webViewLoaded.current = false
+    setWebViewGen((n) => n + 1)
+  }
 
   const onLoad = () => {
     webViewLoaded.current = true
@@ -1262,6 +1272,7 @@ export default function Shell () {
     <>
       <StatusBar barStyle={statusBarStyle} translucent backgroundColor='transparent' />
       <WebView
+        key={webViewGen}
         ref={webViewRef}
         source={{ html, baseUrl: PAGE_URL }}
         onShouldStartLoadWithRequest={onShouldStartLoad}
@@ -1279,6 +1290,12 @@ export default function Shell () {
           console.warn('[webview] render process gone, didCrash=' + e?.nativeEvent?.didCrash + ' -> reload')
           webViewLoaded.current = false
           webViewRef.current?.reload()
+        }}
+        // The same on iPhone: iOS ends the page's process while the app waits in the
+        // background, and without this the screen stays black (#309).
+        onContentProcessDidTerminate={() => {
+          console.warn('[webview] content process ended -> new WebView')
+          newWebView()
         }}
         style={{ flex: 1, backgroundColor: '#0d0d0d' }}
         originWhitelist={['*']}
