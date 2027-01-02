@@ -2124,6 +2124,10 @@ const methods = {
       else drops.push(b4a.toString(base.key, 'hex'))
     }
     for (const bootstrap of drops) s.drop(seederKey, bootstrap).catch(() => {})
+    const dl = currentDeviceLink()
+    if (dl && dl.personalBase && dl.personalBase.key && dl.isEncrypted && !dl.personalBase.closing) {
+      s.drop(seederKey, b4a.toString(dl.personalBase.key, 'hex')).catch(() => {})
+    }
     s.sweep().catch(() => {})
     return { stopped: true, dropping: drops.length, kept }
   },

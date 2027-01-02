@@ -2,6 +2,12 @@
 
 Append-only, newest on top. See Constitution §4.
 
+## 2027-01-01 - Back up the encrypted personal base to paired seeders
+Tier: T2. Proposal approved by Tim 2027-01-01 (`proposals/2027-01-01-seeder-personal-base-backup.md`).
+Context: `createSeeding` in `src/seeders.js` backed up shared spaces only, not device-link's personal base. A space created or left on one linked phone reached the user's other phone only when both phones were online together.
+Decision: pass `extraBases: () => personalEntry()` into `createSeeding` in `src/seeders.js`. `personalEntry` returns `[['personal:' + baseKeyHex, dl.personalBase]]` only when device-link is already running, `dl.isEncrypted` is true and the base is not closing. `seedersFor` returns `pairedKeys(engine)` for `personal:` ids and keeps `seedersOfSpace(base)` for shared spaces. `seeder:stop` in `src/listMethods.js` also asks the seeder to drop the personal base while keeping `seeder:list` scoped to spaces.
+Consequences: both linked phones must be paired with the seeder to catch up while the other phone is offline. An unencrypted legacy personal base is never sent to a seeder. `DEVICE_LINK_ENABLED` remains false, so released builds see no change until linking is turned on.
+
 ## 2026-12-30 - Which entry counts no longer depends on the reading phone's clock
 Tier: T3. Proposal approved by Tim 2026-12-30.
 Context: a row dated more than 5 minutes ahead was refused, judged by the clock of the
